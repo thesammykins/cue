@@ -1,0 +1,430 @@
+'use strict';
+
+const Ink = require('./ink.js');
+const { code } = require('./project.js');
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1]];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1];
+const length = (a) => Math.hypot(...a);
+const round = (n) => Number(n.toFixed(3));
+
+// Sample the actual pen end, including the two different corner radii. Testing
+// just the centre or a circular cap misses oblique T joins.
+function rimPoints(rim) {
+  const points = [rim[0]];
+  for (let i = 1; i < rim.length; i++) {
+    if (!rim[i][2]) {
+      for (let k = 1; k < 10; k++) points.push(Ink.bezier(rim.slice(i - 1, i + 2), k / 10));
+    } else points.push(rim[i]);
+  }
+  return points;
+}
+
+function spans(stroke) {
+  const result = [];
+  for (const part of stroke.parts) {
+    const steps = part.length === 2 ? 1 : 32;
+    let a = part[0];
+    for (let i = 1; i <= steps; i++) {
+      const b = steps === 1 ? part[1] : Ink.bezier(part, i / steps);
+      const delta = sub(b, a),
+        size = length(delta);
+      if (size) result.push({ a, unit: delta.map((n) => n / size), size });
+      a = b;
+    }
+  }
+  return result;
+}
+
+function nearest(point, segments) {
+  let distance = Infinity,
+    near;
+  for (const { a, unit, size } of segments) {
+    const v = sub(point, a),
+      projection = dot(v, unit);
+    const over = Math.max(0, -projection, projection - size);
+    const normal = [unit[1], -unit[0]],
+      side = dot(v, normal);
+    const d = over * over + side * side;
+    if (d < distance) {
+      distance = d;
+      near = { side, over, normal, d };
+    }
+  }
+  return near;
+}
+
+// Use non-zero winding, as in the exported SVG. Another stroke may cover a
+// join completely, or a reversed contour may have removed ink from it.
+function inkAt([x, y], rings) {
+  let winding = 0;
+  for (const ring of rings) {
+    let a = ring.at(-1);
+    for (const b of ring) {
+      if (a[1] > y !== b[1] > y && x < a[0] + ((b[0] - a[0]) * (y - a[1])) / (b[1] - a[1]))
+        winding += b[1] > a[1] ? 1 : -1;
+      a = b;
+    }
+  }
+  return winding !== 0;
+}
+
+// Two approaching terminals can have identical endpoint heights but form a
+// notch between their differently angled cuts. Find their common supporting
+// line, then probe just inside it. This works at any rotation and before a
+// small raster has hidden the notch. A continuous bend has no competing caps.
+function crowns(strokes, report, tolerance) {
+  const caps = [];
+  let outlines;
+  for (const pen of strokes) {
+    for (const b of pen.caps) {
+      for (const a of caps) {
+        const delta = sub(b.p, a.p);
+        if (length(delta) > pen.radius + a.pen.radius + 4 * tolerance || dot(a.t, b.t) <= 0) continue;
+        if (dot(delta, sub(a.t, b.t)) < -tolerance) continue;
+        const axis = a.t.map((v, i) => v + b.t[i]);
+        const side = [axis[1], -axis[0]];
+        if (dot(side, delta) < 0) side.forEach((v, i) => (side[i] = -v));
+        const left = rimPoints(a.rim),
+          right = rimPoints(b.rim);
+        let low = -1,
+          high = 1;
+        for (let step = 0; step < 20; step++) {
+          const tilt = (low + high) / 2;
+          const v = axis.map((x, i) => x + tilt * side[i]);
+          const normal = v.map((n) => n / length(v));
+          const peak = (p, q) => (dot(p, normal) > dot(q, normal) ? p : q);
+          const start = left.reduce(peak),
+            span = sub(right.reduce(peak), start);
+          const difference = dot(span, normal);
+          if (difference > 0) high = tilt;
+          else low = tilt;
+          if (Math.abs(difference) > tolerance / 100) continue;
+          if (Math.min(dot(a.t, normal), dot(b.t, normal)) <= 0.45 || dot(span, side) <= 0) break;
+          outlines ??= strokes.flatMap((p) => p.rings.map(rimPoints));
+          for (let i = 1; i < 20; i++) {
+            const point = span.map((d, j) => start[j] + (d * i) / 20 - tolerance * normal[j]);
+            if (inkAt(point, outlines)) continue;
+            report(pen, 'split apex', { against: a.pen.id, from: a.p, to: b.p, point: point.map(round) });
+            break;
+          }
+          break;
+        }
+      }
+    }
+    for (const cap of pen.caps) caps.push({ ...cap, pen });
+  }
+}
+
+function joins(strokes, report, tolerance) {
+  crowns(strokes, report, tolerance);
+  for (const pen of strokes) {
+    for (const [end, { p, t, rim }] of pen.caps.entries()) {
+      for (const wall of strokes) {
+        if (!wall.radius || !wall.segments.length) continue;
+        // A loop can end on its own stem. Skip the approach and its adjacent
+        // bend, otherwise the end always finds itself at distance zero.
+        const segments =
+          wall !== pen ? wall.segments : spans({ parts: end ? pen.parts.slice(2) : pen.parts.slice(0, -2) });
+        if (!segments.length) continue;
+        const { side, normal, over } = nearest(p, segments);
+        const across = dot(t, normal);
+        if (over > tolerance || Math.abs(across) < 0.52) continue;
+        const direction = Math.sign(across);
+        const point = p.map(round);
+        const gap = -side * direction - wall.radius - pen.radius * Math.abs(across);
+        if (gap > -pen.radius && gap < tolerance * 5) {
+          const clearance =
+            Math.min(...rimPoints(rim).map((q) => Math.sqrt(nearest(q, segments).d))) - wall.radius;
+          if (clearance > 1e-6 && clearance < tolerance * 5)
+            report(pen, 'hairline gap', { against: wall.id, point, gap: round(clearance) });
+        }
+        // A heavy leg can pierce a thin serif before its centre reaches it.
+        if (side * direction > wall.radius || -side * direction > wall.radius + pen.radius * Math.SQRT2)
+          continue;
+        let excess = 0;
+        for (const q of rimPoints(rim)) {
+          const hit = nearest(q, segments);
+          if (hit.over > tolerance || dot(hit.normal, normal) < 0.75) continue;
+          const depth = hit.side * direction - wall.radius;
+          if (depth <= excess) continue;
+          // The return stroke at a corner (or a third stroke) can hide the cap.
+          if (
+            strokes.some(
+              (s) =>
+                s !== pen &&
+                s !== wall &&
+                s.radius &&
+                s.segments.length &&
+                nearest(q, s.segments).d < s.radius ** 2,
+            )
+          )
+            continue;
+          excess = depth;
+        }
+        // Beyond the entire cap the stem itself crosses the wall (e.g. the
+        // stem of a lowercase p rising past its bowl), not just the cut.
+        if (excess > tolerance && excess < pen.radius)
+          report(pen, 'cap through stroke', {
+            against: wall.id,
+            point,
+            overrun: round(excess),
+            retract: round((excess + tolerance) / Math.abs(across)),
+          });
+      }
+    }
+  }
+}
+
+function lines(strokes, report, unit, checkSource) {
+  const seen = new Set();
+  const runs = [];
+  for (const pen of strokes) {
+    const record = (points) => {
+      const key = JSON.stringify([pen.radius, points]),
+        reversed = JSON.stringify([pen.radius, [...points].reverse()]);
+      if (checkSource && (seen.has(key) || seen.has(reversed)))
+        report(pen, 'duplicate segment', { point: points[0] });
+      seen.add(key);
+    };
+    if (!pen.parts.length) record([pen.origin]);
+    const parts = pen.parts.slice();
+    if (!pen.radius && length(sub(parts.at(-1).at(-1), pen.origin)) > 1e-6)
+      parts.push([parts.at(-1).at(-1), pen.origin]);
+    for (const [idx, part] of parts.entries()) {
+      record(part);
+      if (part.length !== 2) continue;
+      const [a, b] = part,
+        delta = sub(b, a),
+        size = length(delta);
+      const drift = Math.min(...delta.map(Math.abs));
+      if (checkSource && size >= 1.25 * unit && drift > 0 && drift <= 0.2 * unit && drift / size < 0.035)
+        report(pen, 'nearly axial segment', { from: a, to: b, drift: round(drift) });
+      const next = parts[idx + 1] ?? (pen.closed ? parts[0] : null);
+      if (checkSource && next?.length === 2) {
+        const v = sub(next[1], next[0]);
+        if (dot(delta, v) < -0.99999 * size * length(v)) report(pen, 'doubled back', { point: b });
+      }
+      if (!pen.radius) continue;
+      const u = delta.map((n) => n / size),
+        normal = [u[1], -u[0]];
+      for (const other of runs) {
+        const distance = dot(sub(other.a, a), normal);
+        if (Math.abs(dot(sub(other.b, a), normal) - distance) > 1e-6) continue;
+        const ends = [dot(sub(other.a, a), u), dot(sub(other.b, a), u)];
+        const overlap = Math.min(size, Math.max(...ends)) - Math.max(0, Math.min(...ends));
+        const width = pen.radius + other.pen.radius;
+        if (
+          checkSource &&
+          other.pen !== pen &&
+          Math.abs(distance) > 1e-6 &&
+          Math.abs(distance) < 0.12 * unit &&
+          overlap >= -width
+        )
+          report(pen, 'offset alignment', {
+            against: other.pen.id,
+            from: a,
+            to: b,
+            drift: round(Math.abs(distance)),
+          });
+        const gap = overlap > 0 ? Math.abs(distance) - width : -overlap - width;
+        if (overlap <= 0 && Math.abs(distance) > 1e-6) continue;
+        if (gap > 1e-6 && gap < 0.125 * unit)
+          report(pen, 'hairline gap', { against: other.pen.id, from: a, to: b, gap: round(gap) });
+        if (
+          checkSource &&
+          Math.abs(distance) <= 1e-6 &&
+          overlap > 1e-5 &&
+          (Math.abs(overlap - size) > 1e-5 ||
+            Math.abs(overlap - other.size) > 1e-5 ||
+            other.pen.radius !== pen.radius)
+        )
+          report(pen, 'retraced line', { against: other.pen.id, from: a, to: b, overlap: round(overlap) });
+      }
+      runs.push({ a, b, size, pen });
+    }
+  }
+}
+
+// Keep each pen's two walls together. A reversed fill may cut an opening out
+// of earlier lines. Only opposite windings need a shared compound path.
+function editable(strokes, icon, item) {
+  const layers = [];
+  for (const pen of strokes) {
+    const ring = pen.rings[0];
+    pen.negative =
+      !pen.radius &&
+      ring.reduce((sum, [x, y], i) => sum + x * ring.at(i - 1)[1] - y * ring.at(i - 1)[0], 0) > 0;
+    const group = [pen];
+    for (let i = layers.length - 1; i >= 0; i--) {
+      if (
+        layers[i].some(
+          (p) =>
+            p.negative !== pen.negative &&
+            p.box[0] < pen.box[2] &&
+            p.box[2] > pen.box[0] &&
+            p.box[1] < pen.box[3] &&
+            p.box[3] > pen.box[1],
+        )
+      )
+        group.unshift(...layers.splice(i, 1)[0]);
+    }
+    layers.push(group);
+  }
+  const view = icon ? '0 0 24 24' : `-170 -290 ${item.advance + 340} 1290`;
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${view}" fill="#000000">\n` +
+    layers
+      .map(
+        (group) =>
+          `  <path id="stroke-${group[0].id}" data-line="${group.map((p) => p.line + 1).join(' ')}" d="${Ink.pathData(group.flatMap((p) => p.rings))}"/>\n`,
+      )
+      .join('') +
+    '</svg>\n'
+  );
+}
+
+function box(rings) {
+  const bounds = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const ring of rings)
+    for (const [x, y] of ring) {
+      bounds[0] = Math.min(bounds[0], x);
+      bounds[1] = Math.min(bounds[1], y);
+      bounds[2] = Math.max(bounds[2], x);
+      bounds[3] = Math.max(bounds[3], y);
+    }
+  return bounds;
+}
+
+// Scan rounded TrueType outlines only for pairs whose boxes intersect. Use
+// winding, not a bounding rectangle: a tucked pair can have overlapping boxes.
+function scan(rings) {
+  const rows = new Map();
+  function edge([x, y], [u, v]) {
+    if (y === v) return;
+    const sign = Math.sign(v - y);
+    for (let j = Math.ceil(Math.min(y, v) - 0.5); j + 0.5 < Math.max(y, v); j++) {
+      if (!rows.has(j)) rows.set(j, []);
+      rows.get(j).push([x + ((u - x) * (j + 0.5 - y)) / (v - y), sign]);
+    }
+  }
+  for (const ring of rings) {
+    let a = ring[0];
+    for (let i = 1; i < ring.length; i++) {
+      const b = ring[i];
+      if (b[2]) {
+        edge(a, b);
+        a = b;
+        continue;
+      }
+      const c = ring[++i],
+        start = a;
+      const n = Math.ceil(Math.sqrt(length(sub(sub(c, b), sub(b, start))))) || 1;
+      for (let k = 1; k <= n; k++) {
+        const q = Ink.bezier([start, b, c], k / n);
+        edge(a, q);
+        a = q;
+      }
+    }
+    edge(a, ring[0]);
+  }
+  for (const [y, crossings] of rows) {
+    const spans = [];
+    let winding = 0;
+    for (const [x, delta] of crossings.sort((a, b) => a[0] - b[0])) {
+      if (!winding) spans.push(x);
+      winding += delta;
+      if (!winding) spans.push(x);
+    }
+    rows.set(y, spans);
+  }
+  return rows;
+}
+
+function spacing(project, weight, drawings, target, issues) {
+  const rules = Ink.pairs(project);
+  const shapes = drawings.filter((g) => g.weight === weight);
+  for (const a of shapes)
+    for (const b of shapes) {
+      if (target && a.name !== target && b.name !== target) continue;
+      const pair = a.key + b.key;
+      const adjust = rules.get(pair)?.[weight / 100 - 4] || 0;
+      for (const shift of adjust ? [0, adjust] : [0]) {
+        const offset = project.glyphs[a.key].advance + shift;
+        if (a.box[2] <= b.box[0] + offset || a.box[3] <= b.box[1] || a.box[1] >= b.box[3]) continue;
+        a.rows ??= scan(a.rings);
+        b.rows ??= scan(b.rings);
+        outer: for (const [y, left] of a.rows) {
+          const right = b.rows.get(y);
+          if (!right || left.at(-1) <= right[0] + offset) continue;
+          for (let i = 0; i < left.length; i += 2)
+            for (let j = 0; j < right.length; j += 2) {
+              const x = Math.max(left[i], right[j] + offset);
+              if (Math.min(left[i + 1], right[j + 1] + offset) - x > 0.5) {
+                issues.push({
+                  target: a.name,
+                  reason: 'pair overlap',
+                  pair,
+                  weight,
+                  adjust: shift,
+                  point: [round(x), y + 0.5],
+                });
+                break outer;
+              }
+            }
+        }
+      }
+    }
+}
+
+function check(project, target, files) {
+  const issues = [];
+  const glyphs = [];
+  let drawings = 0;
+  for (const icon of [true, false]) {
+    for (const [key, item] of Object.entries(icon ? project.icons : project.glyphs)) {
+      if (!key.trim()) continue;
+      const name = icon ? 'icon:' + key : 'glyph:' + code(key);
+      const selected = !target || name === target;
+      if (!selected && (icon || target.startsWith('icon:'))) continue;
+      if (selected) drawings++;
+      for (const weight of icon ? [null] : Object.keys(Ink.weights).map(Number)) {
+        const strokes = [];
+        Ink.draw(item, weight, icon, (pen) => {
+          pen.id = strokes.length + 1;
+          if (selected) pen.segments = spans(pen);
+          if (!icon)
+            pen.rings = pen.rings.map((r) => r.map(([x, y, on]) => [Math.round(x), Math.round(y), on]));
+          pen.box = box(pen.rings);
+          strokes.push(pen);
+        });
+        if (!icon) {
+          const rings = strokes.flatMap((s) => s.rings);
+          glyphs.push({ key, name, weight, rings, box: box(rings) });
+        }
+        if (!selected) continue;
+        const report = (pen, reason, context) =>
+          issues.push({ target: name, stroke: pen.id, line: pen.line + 1, weight, reason, ...context });
+        lines(strokes, report, icon ? 1 : 1000 / 24, icon || weight === 400);
+        joins(strokes, report, icon ? 0.025 : 1.25);
+        if (files)
+          files['editable/' + (icon ? `icons/${key}` : `glyphs/${weight}/${code(key)}`) + '.svg'] = editable(
+            strokes,
+            icon,
+            item,
+          );
+      }
+    }
+  }
+  if (!drawings) throw Error('Choose a visible glyph or icon target.');
+  for (const w of Object.keys(Ink.weights)) spacing(project, Number(w), glyphs, target, issues);
+  return { ok: issues.length === 0, drawings, issues };
+}
+
+let calibrated = false;
+module.exports = function checked(project, target, files) {
+  if (!calibrated) {
+    require('./calibrate.js')(check);
+    calibrated = true;
+  }
+  return check(project, target, files);
+};

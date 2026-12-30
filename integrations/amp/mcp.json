@@ -2,6 +2,6 @@
   "cue": {
     "command": "node",
     "args": ["${AMP_SKILL_DIR}/scripts/mcp.js"],
-    "includeTools": ["cue_inspect", "cue_notes", "cue_build", "cue_verify"]
+    "includeTools": ["cue_inspect", "cue_check", "cue_notes", "cue_build", "cue_verify"]
   }
 }

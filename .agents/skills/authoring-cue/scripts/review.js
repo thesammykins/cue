@@ -25,6 +25,8 @@ function kit(files) {
       'review.css',
       'feedback.js',
       'verify.js',
+      'calibrate.js',
+      'strokes.js',
       'pixels.js',
       'mcp.js',
       'package.json',
@@ -110,7 +112,7 @@ function review(project, files, { notes, base, portable }) {
 Offline agent bundle: in an empty directory with this file saved as index.html, run:
 node -e 'const s=require("node:fs").readFileSync("index.html","utf8").match(/id="cue-kit">([A-Za-z0-9+\\/=\\s]+)</)[1];require("node:fs").writeFileSync("cue.zip",require("node:zlib").gunzipSync(Buffer.from(s,"base64")),{flag:"wx"})'
 unzip -q cue.zip
-Read authoring-cue/SKILL.md. Run node authoring-cue/scripts/cli.js build project.json rebuilt`
+Read authoring-cue/SKILL.md. Run node authoring-cue/scripts/cli.js build project.json rebuilt${files['inspection.json'] ? ' --inspection inspection.json' : ''}`
     : '';
   return `<!doctype html><html lang="en"><head>
 <!-- Cue artwork review. The cue-project JSON below is the editable source.

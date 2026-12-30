@@ -1,7 +1,7 @@
 'use strict';
 
 // Runs in Chromium against the embedded files. Measure real ink, not control points.
-module.exports = async function proof(weights) {
+module.exports = async function* proof(weights) {
   const project = JSON.parse(document.getElementById('cue-project').textContent);
   const glyphs = [...document.querySelectorAll('.glyph')];
   const icons = [...document.querySelectorAll('.cell .symbol:last-child')];
@@ -9,6 +9,9 @@ module.exports = async function proof(weights) {
   const pages = {};
   const em = 256,
     grid = 48;
+  // One-pixel steps matter: a diagonal can lose a counter at 17 but not 16 or 18.
+  const sizes = [...Array.from({ length: 37 }, (_, i) => 12 + i), 64, 96, 128];
+  const iconSizes = sizes.filter((px) => px >= 16);
   const round = (x) => Math.round(x * 100) / 100;
   const canvas = (width, height) => {
     const el = document.createElement('canvas');
@@ -80,7 +83,10 @@ module.exports = async function proof(weights) {
       if (depthPx >= 3 && depthPx < px * 0.045) {
         const [x, y] = vertical ? [sign * side[pos], pos] : [pos, sign * side[pos]];
         const point = weight
-          ? [round(((x - Math.ceil(0.2 * px)) * 1000) / px), round(((y - Math.ceil(1.06 * px)) * 1000) / px + 720)]
+          ? [
+              round(((x - Math.ceil(0.2 * px)) * 1000) / px),
+              round(((y - Math.ceil(1.06 * px)) * 1000) / px + 720),
+            ]
           : [round(x / grid), round(y / grid)];
         warn(target, 'counter dent', { weight, px, edge, depthPx, point });
       }
@@ -125,7 +131,9 @@ module.exports = async function proof(weights) {
           if (x + 1 < w && n < ink.length - w) visit(n + w + 1);
         }
       }
-      if (end < Math.max(1, (w * h) / 55000)) {
+      // Scale speck rejection with the em, never the advance. Adding blank
+      // side bearing must not change whether a counter exists.
+      if (end < Math.max(1, (h * h) / 75000)) {
         if (color) flecks++;
         continue;
       }
@@ -151,7 +159,38 @@ module.exports = async function proof(weights) {
     return { ...stats, bounds };
   }
 
-  function compare(target, big, small, weight, px) {
+  function loss(check, small) {
+    if (!check?.retain) return;
+    for (const key of ['parts', 'holes'])
+      if (small[key] < check[key]) return { feature: key, minimum: check[key], actual: small[key] };
+  }
+
+  // Calibrate the reading-size scan on real ink. The ring loses its opening
+  // only at 14 px. A neighbouring mark touches it only at 21 px.
+  for (const [range, first] of [
+    [sizes, 12],
+    [iconSizes, 16],
+  ]) {
+    const check = { parts: 2, holes: 1, retain: true };
+    for (let px = first; px <= 48; px++) {
+      if (!range.includes(px)) throw Error(`Missing proof size: ${px}`);
+      const ctx = canvas(px, px);
+      ctx.fillRect(1, 1, 6, 6);
+      if (px !== 14) ctx.clearRect(3, 3, 2, 2);
+      ctx.fillRect(px === 21 ? 7 : 8, 3, 2, 2);
+      const expected = px === 14 ? 'holes' : px === 21 ? 'parts' : undefined;
+      if (loss(check, topology(mask(ctx)))?.feature !== expected)
+        throw Error(`Reading-size calibration failed at ${px} px`);
+    }
+  }
+
+  function compare(target, big, small, weight, px, check) {
+    if (!small.parts) {
+      fail(target, 'lost ink', { weight, px });
+      return;
+    }
+    const lost = loss(check, small);
+    if (lost) return fail(target, 'lost required feature', { weight, px, ...lost });
     if (small.parts !== big.parts || small.holes !== big.holes)
       warn(target, px === em ? 'weight changes topology' : 'size changes topology', {
         weight,
@@ -217,8 +256,7 @@ module.exports = async function proof(weights) {
   // patch of shallow ink on the otherwise clear side exposes a protruding cap.
   // A through-stroke is deeper than the probe and is not a protrusion.
   function edges(target, d, m) {
-    const at = (x, y) =>
-      x >= 0 && x < m.w && y >= 0 && y < m.h && m.ink[Math.floor(y) * m.w + Math.floor(x)];
+    const at = (x, y) => x >= 0 && x < m.w && y >= 0 && y < m.h && m.ink[Math.floor(y) * m.w + Math.floor(x)];
     let x,
       y,
       sx,
@@ -329,8 +367,12 @@ module.exports = async function proof(weights) {
     }
   }
 
-  let rasterEdges = 0;
+  // Yield between batches so the browser's per-command timeout does not
+  // depend on the size of the alphabet. Keep all in-progress work in the page.
+  let rasterEdges = 0,
+    batch = 0;
   for (const el of icons) {
+    if (++batch % 40 === 0) yield;
     const target = el.dataset.target,
       spec = project.icons[target.slice(5)];
     const d = el.querySelector('path').getAttribute('d');
@@ -346,7 +388,7 @@ module.exports = async function proof(weights) {
     const checked = edges(target, d, big);
     rasterEdges += checked;
     measurements.icons[target] = { ...shape, edges: checked };
-    for (const px of [16, 18, 24, 32, 48]) compare(target, shape, topology(draw(px)), null, px);
+    for (const px of iconSizes) compare(target, shape, topology(draw(px)), null, px, spec.check);
   }
   atlas('icons', icons, (ctx, el) => {
     const path = new Path2D(el.querySelector('path').getAttribute('d'));
@@ -396,6 +438,7 @@ module.exports = async function proof(weights) {
     await document.fonts.load(`${weight} ${em}px Artwork`);
     const byChar = new Map();
     for (const el of glyphs) {
+      if (++batch % 40 === 0) yield;
       const ch = el.textContent,
         target = el.dataset.target,
         spec = project.glyphs[ch];
@@ -418,17 +461,18 @@ module.exports = async function proof(weights) {
         [Math.ceil(0.2 * em), Math.ceil(1.06 * em) - 0.72 * em],
         weight,
       );
-      if (weight === 800) {
-        const detail = glyph(em * 4);
-        stems(target, detail, weight, em * 4);
-        if (stats.holes) topology(detail, (region) => counter(target, weight, em * 4, detail, region));
-      }
+      const detail = glyph(em * 4);
+      stems(target, detail, weight, em * 4);
+      const large = topology(detail, (region) => counter(target, weight, em * 4, detail, region));
+      if (large.flecks) fail(target, 'small isolated ink', { weight, px: em * 4, count: large.flecks });
+      if (large.parts !== stats.parts || large.holes !== stats.holes)
+        fail(target, 'unstable outline', { weight, reference: stats, detail: large });
       const record = (measurements.glyphs[target] ??= { ch });
       record[weight] = stats;
       stats.left = stats.bounds[0];
       stats.right = round(spec.advance - stats.bounds[2]);
       if (weight !== 400) compare(target, record[400], stats, weight, em);
-      for (const px of [12, 16, 24, 48]) compare(target, stats, topology(glyph(px)), weight, px);
+      for (const px of sizes) compare(target, stats, topology(glyph(px)), weight, px, spec.check);
     }
     text.font = `${weight} 1000px Artwork`;
     for (const [pair, values] of rules) {
@@ -473,7 +517,7 @@ module.exports = async function proof(weights) {
           if (delta < 0) overlap += shared(y, shift);
           if (plain !== shift && delta + plain - shift < 0) unadjusted += shared(y, plain);
         }
-      if (gap < em * 0.02 || controls.has(pair)) {
+      if (overlap || unadjusted || gap < em * 0.02 || controls.has(pair)) {
         const item = {
           pair,
           weight,
@@ -567,9 +611,14 @@ module.exports = async function proof(weights) {
       }
     pages['spacing.png'] = ctx.canvas.toDataURL().split(',')[1];
   }
+  for (const { pair, weight, overlap, overlapOff } of measurements.pairs) {
+    if (overlap || overlapOff) fail(pair, 'pair overlap', { weight, overlap, overlapOff });
+  }
   const summary = {
     em,
     grid,
+    glyphSizes: [...sizes, em, em * 4],
+    iconSizes: [...iconSizes, 24 * grid],
     rasterEdges,
     combinations,
     exhaustive,

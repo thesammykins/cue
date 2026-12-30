@@ -8,6 +8,8 @@ const { randomUUID } = require('node:crypto');
 const assert = require('node:assert/strict');
 const Ink = require('./ink.js');
 const proof = require('./pixels.js');
+const strokes = require('./strokes.js');
+const review = require('./review.js');
 const { readProject, summary } = require('./project.js');
 
 // Decode the written tables independently of the drawing code.
@@ -19,6 +21,12 @@ function checkFont(bytes, project, weight) {
   assert.equal(sum, 0xb1b0afba);
   const t = {};
   for (let i = 0; i < u(4); i++) t[bytes.toString('ascii', 12 + i * 16, 16 + i * 16)] = long(20 + i * 16);
+  if (project.monospace) {
+    assert.equal(long(t.post + 12), 1);
+    assert.equal(u(t.hmtx), project.glyphs[' '].advance);
+    assert.equal(bytes[t['OS/2'] + 35], 9);
+    assert(!t.GPOS);
+  }
   assert.equal(u(t['OS/2'] + 4), weight);
   assert.equal(u(t.maxp + 4), Object.keys(project.glyphs).length + 1);
   const cm = t.cmap + long(t.cmap + 8),
@@ -41,7 +49,7 @@ function checkFont(bytes, project, weight) {
   }
 }
 
-function verify(dir, kotlin) {
+function verify(dir, kotlin, written) {
   const read = (file) => {
     const name = path.join(dir, file);
     if (!fs.realpathSync(name).startsWith(fs.realpathSync(dir) + path.sep))
@@ -51,6 +59,9 @@ function verify(dir, kotlin) {
   const project = readProject(read('project.json').toString());
   const expected = Ink.exportsFor(project, kotlin),
     stats = summary(project);
+  const checked = Object.keys(expected).length;
+  const geometry = strokes(project, null, expected);
+  if (!geometry.ok) throw Error(`Stroke check failed: ${JSON.stringify(geometry.issues[0])}`);
   for (const [name, data] of Object.entries(expected))
     assert(read(name).equals(Buffer.from(data)), `Stale export: ${name}`);
   for (const w of stats.weights) checkFont(read(Ink.fontFile(project, w)), project, w);
@@ -62,7 +73,26 @@ function verify(dir, kotlin) {
     assert(html.includes(read(Ink.fontFile(project, w)).toString('base64')), `Missing review font ${w}`);
   for (const id of Object.keys(project.icons))
     assert(html.includes(read(`svg/${id}.svg`).toString()), `Missing review icon ${id}`);
-  return { ...stats, checked: Object.keys(expected).length };
+  if (!written) {
+    // A review can come from another machine. Do not execute it or use an old
+    // pixel report as evidence that today's outlines pass.
+    const tmp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'cue-proof-'));
+    try {
+      fs.writeFileSync(path.join(tmp, 'review.html'), review(project, expected, {}));
+      const inspection = fs.existsSync(path.join(dir, 'inspection.json'))
+        ? JSON.parse(read('inspection.json'))
+        : undefined;
+      render(tmp, project, inspection);
+      assert.deepEqual(
+        JSON.parse(read('proof/pixels.json')),
+        JSON.parse(fs.readFileSync(path.join(tmp, 'proof/pixels.json'))),
+        'Stale pixel report. Rebuild on this renderer.',
+      );
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+  return { ...stats, checked, editable: Object.keys(expected).length - checked };
 }
 
 async function checkPixels(weights, tabular) {
@@ -105,8 +135,48 @@ async function checkPixels(weights, tabular) {
   return { rendered, rasterized };
 }
 
+// A topology change at reading size or a concave counter can be intentional.
+// Record the exact measurements reviewed, and invalidate that decision on edit.
+function gate(folder, project, report, inspection) {
+  const hard = report.errors.slice();
+  const groups = new Map();
+  for (const warning of report.warnings) {
+    if (!['size changes topology', 'counter dent'].includes(warning.reason)) {
+      hard.push(warning);
+      continue;
+    }
+    const { target, reason } = warning;
+    const key = target + '/' + reason;
+    if (!groups.has(key)) groups.set(key, { target, reason, measurements: [], evidence: '' });
+    groups.get(key).measurements.push(warning);
+  }
+  if (hard.length) throw Error(`${hard.length} blocking pixel findings. First: ${JSON.stringify(hard[0])}`);
+  const needed = { revision: summary(project).revision, findings: [...groups.values()] };
+  if (!groups.size && !inspection) return;
+  fs.writeFileSync(path.join(folder, 'inspection.json'), JSON.stringify(needed, null, 2) + '\n');
+  if (!inspection)
+    throw Error(
+      `Inspect ${groups.size} flagged target(s). Record each result in inspection.json and pass --inspection FILE.`,
+    );
+  const entries = inspection?.findings;
+  if (
+    !Array.isArray(entries) ||
+    entries.some(
+      (f) => typeof f?.evidence !== 'string' || f.evidence.trim().length < 12 || f.evidence.length > 800,
+    )
+  )
+    throw Error(
+      'Each finding needs a specific observation from the enlarged ink and an independent renderer.',
+    );
+  assert.deepEqual(
+    { ...inspection, findings: entries.map((f) => ({ ...f, evidence: '' })) },
+    needed,
+    'Stale or incomplete inspection. Review the new measurements.',
+  );
+}
+
 // Render only a newly generated review, never HTML received as input.
-function render(dir, project) {
+function render(dir, project, inspection) {
   const url = pathToFileURL(path.resolve(dir, 'review.html')).href;
   // A long-lived MCP server can render again while the previous browser is still closing.
   const session = 'cue-' + randomUUID().slice(0, 12);
@@ -128,7 +198,12 @@ function render(dir, project) {
       Object.keys(project.glyphs).filter((k) => k.trim()).length * weights.length,
     );
     assert.equal(result.rasterized, icons * 2);
-    const pixels = JSON.parse(run('eval', `(${proof})(${JSON.stringify(weights)})`));
+    run('eval', `window.cueScan = (${proof})(${JSON.stringify(weights)}); true`);
+    let batch;
+    do {
+      batch = JSON.parse(run('eval', 'window.cueScan.next()'));
+    } while (!batch.done);
+    const pixels = batch.value;
     const folder = path.resolve(dir, 'proof');
     fs.mkdirSync(folder);
     const report = JSON.parse(run('eval', 'window.cueProof.report'));
@@ -145,10 +220,7 @@ function render(dir, project) {
     const sheet = path.resolve(dir, 'specimen.png');
     run('screenshot', '--full', sheet);
     assert.equal(fs.readFileSync(sheet).toString('ascii', 1, 4), 'PNG');
-    if (pixels.errors)
-      throw Error(
-        `${pixels.errors} proof errors. See ${folder}/pixels.json. First: ${JSON.stringify(report.errors[0])}`,
-      );
+    gate(folder, project, report, inspection);
     return { ...result, sheet, folder, ...pixels };
   } finally {
     run('close');

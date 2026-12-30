@@ -1,6 +1,20 @@
 # Proof the exported artwork
 
-Build into a fresh directory with `--render`. Cue loads the exported fonts and paths in Chromium. It writes a specimen, an index in `proof/pixels.json` and PNGs under `proof/`. The index maps each target to its `sheet`. `verify` checks the files against the source; it does not replace a render.
+`check --watch` rechecks saved drawings and patches, including atomic file replacements. It reports invalid paths, repeated or drifting lines, hairline gaps, exposed caps and overlapping pairs with kerning off and on. `stroke` counts pens, `line` counts drawing rows and `against` identifies the other pen. For a cap, `point` is the endpoint and `retract` estimates how far to move it back along the tangent. Check the entire curve again after moving it. For a pair, `point` is relative to the first glyph. The scan uses rounded outlines sampled at half-unit row centres; it cannot see every subpixel defect.
+
+For `split apex`, the two angled tips leave a notch, even if their anchors have identical heights. `from` and `to` locate the competing tips. `point` marks white space inside their common tangent. Draw one continuous corner or bridge across the top, then check that the opening survives at heavy weights. Extending two independent caps until they overlap can leave a smaller notch.
+
+The first stroke check in each process runs [calibration drawings](../scripts/calibrate.js) through the same checker. It rejects a detector that misses a known defect or blocks its clean control. The cases rotate split joins and a shaft entering a ring in 45° steps. They also cover offsets, repeated strokes, gaps, and a kerning collision that appears only at 800. Add a failing drawing and a clean neighbour when fixing a missed class of defects.
+
+Build into a fresh directory. Cue stages the artwork privately, loads the fonts and paths in Chromium and writes a specimen, an index in `proof/pixels.json` and PNGs under `proof/`. The index maps each target to its `sheet`. The destination appears only after all gates pass. `verify` compares files with the master and repeats the proof from a newly generated page, without running submitted HTML.
+
+## Handle a stopped build
+
+Fix stroke errors, collisions, overruns, invalid bounds, broken kerning, lost openings between weights and stray ink in the master. After a pixel failure, open the sheets at the reported diagnostics path. No TTF, SVG or portable review is delivered on failure.
+
+`lost required feature` means the raster fell below a count protected by `check.retain`. Read `feature`, `minimum`, `actual`, `px` and `weight`. Move the strokes apart or enlarge the opening. An inspection cannot clear this error. The browser checks its own detector with a filled opening at 14 px and joined marks at 21 px, including clean neighbours.
+
+If only size-dependent topology or suspected dents remain, Cue also writes `inspection.json`. Use the coordinates and sizes in each entry. Compare the affected strokes with neighbours in a second renderer such as FreeType or Inkscape. Fix visible defects. For a deliberate shape or harmless sampling change, copy the file and fill in that entry’s `evidence`: what the second renderer shows, why the shape is correct and any minimum reading size. Leave the revision and measurements untouched. Rerun `build` with `--inspection FILE`. Keep the completed file with the project. An edit or changed measurement requires another inspection. This record documents judgment; it cannot prove an agent looked at the drawings.
 
 ## Start at reading size
 
@@ -23,7 +37,9 @@ A `counter dent` marks a local dip in one edge of an enclosed opening. Zoom in a
 
 Use a disposable project to isolate strokes. For example, for the Camp icon compare `2 M2 20 L22 20` alone with the two slopes, then the entrance. At 48× the base should end before row 1008. Compare alpha above and below that row. A continuous join and recessed endpoints remove the exposed caps. Recheck the full drawing at 16 and 18 px. Encode the intended limit in `check.bounds` before rebuilding so the same overrun fails in future.
 
-For type, the baseline is at 720. Cue scans at 256 px per em and checks the heaviest weight again at 1,024 px per em. For a `stem overrun`, zoom in on the reported `edge` along `span` in drawing units. Check where a stroke meets a bowl, including the rotated counterpart. A cap can poke through the curve even when the two strokes look aligned at normal size. A smooth curve extending slightly beyond the baseline can be intentional.
+At every weight, Cue counts components and openings at each integer from 12 to 48 px for type and 16 to 48 px for icons, then at 64, 96 and 128 px. It also checks type at 256 and 1,024 px per em and icons at 1,152 px. See `summary.glyphSizes` and `summary.iconSizes` for the exact samples. A missing mark or inconsistent high-resolution counts block export. Fractional positions, different renderers and other sizes can still differ.
+
+For type, the baseline is at 720. For a `stem overrun`, zoom in on the reported `edge` along `span` in drawing units. Check where a stroke meets a bowl, including the rotated counterpart. A cap can poke through the curve even when the two strokes look aligned at normal size. A smooth curve extending slightly beyond the baseline can be intentional.
 
 Compare dots, apertures, counters, bowls and diacritics across weights. A change in `parts` or `holes` can mean a fused stroke or a lost counter. The small raster checks use an alpha threshold of 128, 8-connected ink and 4-connected white. A diagonal single-pixel bridge can change those counts without looking wrong. Inspect the original grayscale pixels and a second renderer before deciding. Record any limitations with the artwork.
 

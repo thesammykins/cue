@@ -76,11 +76,12 @@ const Cue = (() => {
 
   // Offset a Bézier along its local normal, fitting quadratic pieces by midpoint.
   // At tight bends split until both quarter points are within tolerance.
-  function draw(data, weight, icon = false) {
+  function draw(data, weight, icon = false, visit) {
     const thickness = icon ? 1 : penSize[weight];
     requireThat(thickness, 'Choose a defined weight.');
     let outlines = [],
       count = 0,
+      caps = [],
       ring;
     function point(p, on = true) {
       requireThat(++count < 8000, 'Simplify this drawing.');
@@ -107,9 +108,7 @@ const Cue = (() => {
           C = sub(mul(V, 2), lerp(A, B, 0.5));
         if (
           depth < 7 &&
-          [0.25, 0.75].some(
-            (t) => mag(sub(at(a + (b - a) * t), bezier([A, C, B], t))) > (icon ? 0.012 : 0.6),
-          )
+          [0.25, 0.75].some((t) => mag(sub(at(a + (b - a) * t), bezier([A, C, B], t))) > (icon ? 0.012 : 0.6))
         ) {
           fit(a, mid, A, V, depth + 1);
           fit(mid, b, V, B, depth + 1);
@@ -141,11 +140,13 @@ const Cue = (() => {
     }
     // The cut: a generous leading corner, a short flat, then a tight trailing corner.
     function cap(p, t, r) {
+      const first = ring.length - 1;
       const at = (x, y) => add(p, mul(add(mul(t, x), mul(normal(t), y)), r));
       q(at(1, 1), at(1, 0.04));
       point(at(1, -0.56));
       q(at(1, -1), at(0.52, -1));
       point(at(0, -1));
+      if (visit) caps.push({ p, t, rim: ring.slice(first) });
     }
     function stroke(p, parts, closed, r) {
       if (!r) {
@@ -181,13 +182,19 @@ const Cue = (() => {
         });
       }
     }
-    for (const { width, path } of parse(data.d, icon)) {
+    for (const [line, { width, path }] of parse(data.d, icon).entries()) {
       let origin,
         last,
         parts = [];
       const finish = (closed) => {
         if (!origin) return;
-        stroke(origin, parts, closed, (width * thickness) / 2);
+        const first = outlines.length,
+          radius = (width * thickness) / 2;
+        stroke(origin, parts, closed, radius);
+        if (visit) {
+          visit({ line, origin, parts, closed, radius, caps, rings: outlines.slice(first) });
+          caps = [];
+        }
         origin = null;
         parts = [];
       };
@@ -198,7 +205,16 @@ const Cue = (() => {
         } else if (tag === 'Z') finish(true);
         else {
           const seg = [last, ...pts];
-          if (!seg.every((p) => mag(sub(p, last)) < 1e-6)) parts.push(seg);
+          requireThat(
+            !seg.every((p) => mag(sub(p, last)) < 1e-6),
+            `Line ${line + 1}: remove the zero-length segment.`,
+          );
+          if (width && seg.length > 2)
+            requireThat(
+              mag(sub(seg[1], last)) > 1e-6 && mag(sub(seg.at(-1), seg.at(-2))) > 1e-6,
+              `Line ${line + 1}: a curve handle ends on its anchor.`,
+            );
+          parts.push(seg);
           last = pts.at(-1);
         }
       }
@@ -217,8 +233,7 @@ const Cue = (() => {
         (c) =>
           c
             .map(
-              ([x, y, on], i) =>
-                `${i === 0 ? 'M' : !on ? 'Q' : !c[i - 1][2] ? ' ' : 'L'}${fmt(x)} ${fmt(y)}`,
+              ([x, y, on], i) => `${i === 0 ? 'M' : !on ? 'Q' : !c[i - 1][2] ? ' ' : 'L'}${fmt(x)} ${fmt(y)}`,
             )
             .join('') + 'Z',
       )
@@ -236,12 +251,17 @@ const Cue = (() => {
           typeof c === 'object' &&
           !Array.isArray(c) &&
           Object.keys(c).length &&
-          Object.keys(c).every((k) => ['parts', 'holes', 'bounds'].includes(k)),
-        'Use check.parts, check.holes or check.bounds.',
+          Object.keys(c).every((k) => ['parts', 'holes', 'bounds', 'retain'].includes(k)),
+        'Use check.parts, check.holes, check.bounds or check.retain.',
       );
       for (const k of ['parts', 'holes'])
         if (k in c)
           requireThat(Number.isInteger(c[k]) && c[k] >= (k === 'parts' ? 1 : 0), `Invalid check.${k}.`);
+      if ('retain' in c)
+        requireThat(
+          c.retain === true && (c.parts > 1 || c.holes > 0),
+          'Use check.retain: true with multiple parts or at least one hole.',
+        );
       if ('bounds' in c) {
         const b = c.bounds;
         requireThat(
@@ -290,7 +310,17 @@ const Cue = (() => {
     );
     requireThat(
       Object.keys(project).every((k) =>
-        ['version', 'family', 'vendor', 'tabular', 'sample', 'glyphs', 'icons', 'kerning'].includes(k),
+        [
+          'version',
+          'family',
+          'vendor',
+          'tabular',
+          'monospace',
+          'sample',
+          'glyphs',
+          'icons',
+          'kerning',
+        ].includes(k),
       ),
       'Unknown project property.',
     );
@@ -338,6 +368,17 @@ const Cue = (() => {
     if (project.tabular) {
       const cells = Array.from('0123456789', (s) => project.glyphs[s]?.advance);
       requireThat(cells[0] && new Set(cells).size === 1, 'All ten tabular digits need the same advance.');
+    }
+    if (project.monospace !== undefined) {
+      requireThat(typeof project.monospace === 'boolean', 'monospace must be a boolean.');
+      if (project.monospace) {
+        const cell = project.glyphs[' ']?.advance;
+        requireThat(
+          cell && keys.every((ch) => project.glyphs[ch].advance === cell),
+          'All monospace advances must equal the space advance.',
+        );
+        requireThat(!project.kerning?.length, 'A monospace face cannot change cell widths with kerning.');
+      }
     }
     pairs(project);
   }
@@ -484,7 +525,11 @@ const Cue = (() => {
     const rules = pairs(project);
     if (rules.size) t.GPOS = positioning(keys, rules, weight);
     const metrics = [];
-    const missing = { advance: 600, d: '.65 M110 90 L490 90 L490 650 L110 650 Z\n.6 M200 475 L400 255' };
+    const missing = {
+      advance: project.monospace ? project.glyphs[' '].advance : 600,
+      d: '.65 M110 90 L490 90 L490 650 L110 650 Z\n.6 M200 475 L400 255',
+    };
+    if (project.monospace) missing.d = transform(missing.d, ([x, y]) => [(x * missing.advance) / 600, y]);
     for (const item of [missing, ...keys.map((k) => project.glyphs[k])]) {
       const { advance } = item;
       const contours = draw(item, weight).map((c) =>
@@ -544,7 +589,12 @@ const Cue = (() => {
       .u32(65536)
       .words(asc, desc, 0, max(4), min(0), min(5), max(2), 1, 0, 0, 0, 0, 0, 0, 0, count);
     t.maxp = B().u32(65536).words(count, max(7), max(6), 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0);
-    t.post = B().u32(0x30000).u32(0).words(-90, 60).bytes(new Uint8Array(20));
+    t.post = B()
+      .u32(0x30000)
+      .u32(0)
+      .words(-90, 60)
+      .u32(project.monospace ? 1 : 0)
+      .bytes(new Uint8Array(16));
     t.gasp = B().words(1, 1, 65535, 10);
     // cmap format 4. One idDelta per continuous run, followed by the sentinel.
     const runs = [];
@@ -594,7 +644,7 @@ const Cue = (() => {
       half = Math.round(penSize[weight] / 2);
     t['OS/2'] = B()
       .words(4, avg, weight, 5, 0, 650, 600, 0, 75, 650, 600, 0, 350, 56, 283, 0)
-      .bytes([2, 11, Math.floor(weight / 100) + 1, 3, 2, 2, 2, 2, 2, 4])
+      .bytes([2, 11, Math.floor(weight / 100) + 1, project.monospace ? 9 : 3, 2, 2, 2, 2, 2, 4])
       .u32(15)
       .u32(0)
       .u32(0)
@@ -681,7 +731,9 @@ const Cue = (() => {
         out[file] = font(project, +w);
         css += `@font-face{font-family:'${project.family}';font-weight:${w};font-display:swap;src:url('${file}') format('truetype')}\n`;
       }
-      out['cue.css'] = css + `.cue{font-family:'${project.family}',system-ui,sans-serif;line-height:1.4}\n`;
+      out['cue.css'] =
+        css +
+        `.cue{font-family:'${project.family}',${project.monospace ? 'ui-monospace,monospace' : 'system-ui,sans-serif'};line-height:1.4}\n`;
     }
     const paths = [];
     for (const [slug, obj] of Object.entries(project.icons)) {
@@ -711,6 +763,7 @@ const Cue = (() => {
   }
   return {
     weights,
+    bezier,
     pairs,
     parse,
     stringify,

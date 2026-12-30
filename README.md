@@ -8,11 +8,19 @@ In this trail sign example, the reviewer flagged the turn arrow and the 4. Cue s
 
 ## Use Cue in another project
 
-Copy [authoring-cue](.agents/skills/authoring-cue) intact into your harness’s skill directory. Any host that reads [Agent Skills](https://agentskills.io/specification) and can run Node.js 18.12 or later can use the scripts. The compiler, review generator, notes reader and verifier need no packages, account or MCP connection. You can also run [cli.js](.agents/skills/authoring-cue/scripts/cli.js) directly from another project. It resolves data paths from the working directory.
+Copy [authoring-cue](.agents/skills/authoring-cue) intact into your harness’s skill directory. Any host that reads [Agent Skills](https://agentskills.io/specification) and can run Node.js 18.12 or later can use the scripts. You can also run [cli.js](.agents/skills/authoring-cue/scripts/cli.js) directly from another project. It resolves data paths from the working directory. No account or MCP connection is required.
 
-For `--render`, put the standalone [agent-browser](https://github.com/vercel-labs/agent-browser) executable on `PATH` and run `agent-browser install` if it needs Chromium. Keep the target platform’s fallback fonts installed. Without that executable, omit `--render` to generate all exports except the PNG and pixel proofs.
+`check`, `inspect` and `notes` run with Node alone. For `build` and `verify`, put the standalone [agent-browser](https://github.com/vercel-labs/agent-browser) executable on `PATH` and run `agent-browser install` if it needs Chromium. Keep the target platform’s fallback fonts installed. Both commands always render, even when an older client omits `--render`.
 
 Use the [drawing format](.agents/skills/authoring-cue/references/drawing.md) for new work. Keep `project.json` with the client’s chosen exports: five static TrueType weights with optional OpenType kerning, CSS, SVG, Android vectors, labels or Kotlin paths. Cue handles individual BMP characters, not complex script shaping or emoji sequences. Leave unsupported text to system fallback. An empty `glyphs` or `icons` object makes a single-purpose project.
+
+## Check drawings as you work
+
+Run `node .agents/skills/authoring-cue/scripts/cli.js check project.json --watch`. Each save reports the affected drawing, pen and coordinates. Use `--target icon:tent` to work on one drawing. A build checks everything, including the exported ink. It withholds the entire output if a check fails or Chromium cannot run. The [proofing guide](.agents/skills/authoring-cue/references/proofing.md) covers the separate diagnostics and how to record intentional shapes with `--inspection FILE`.
+
+The checker [tests itself](.agents/skills/authoring-cue/scripts/calibrate.js) against faulty and clean joins before checking your drawings. It finds exposed cuts, split peaks, repeated lines, tiny gaps, offsets and pair collisions in drawing coordinates. Chromium then samples each glyph at 42 sizes per weight and each icon at 37 sizes. The measurements catch defects that disappear at ordinary zoom. They cannot guarantee readability on every display.
+
+For a vector editor, open the SVGs in `editable/icons/` or `editable/glyphs/<weight>/`. Move a named path without separating its outline from its counters. The `svg/` directory keeps compact single-path versions for apps. For code, `"monospace": true` enforces equal advances and disables pair adjustments.
 
 ## Optional MCP connection
 
@@ -23,8 +31,9 @@ In Amp, install the skill in `.agents/skills/` and optionally copy [the Amp serv
 | Tool | Input and result |
 | --- | --- |
 | `cue_inspect` | Read `source` as JSON or review HTML. Pass a `target` for its drawing, or `text` for missing characters and pair adjustments. |
+| `cue_check` | Check `source` and an optional `patch` in memory, optionally limited to one `target`. Read `ok` and `issues`. |
 | `cue_notes` | Match a saved `notes` file or a `feedback` message to its reviewed `source`. A comparison alone returns historical notes. |
-| `cue_build` | Build `source` into a new `out`. Optional `patch` changes drawings or kerning. Optional notes add comparisons. Set `render: true` for pixel checks and `portable: true` for the embedded toolkit. |
+| `cue_build` | Build `source` into a new `out`. Optional `patch` changes drawings or kerning. Optional notes add comparisons. Use `inspection` for measured findings and `portable: true` for the embedded toolkit. |
 | `cue_verify` | Check `out` against its editable master, including the font tables and the art shown to the reviewer. Supply the same `kotlin` package used for the build. |
 
 ## Reproduce the example
@@ -33,11 +42,12 @@ From a fresh checkout, these commands rebuild the reviewed artwork, apply the tw
 
 ```sh
 cue=.agents/skills/authoring-cue/scripts/cli.js
-node "$cue" build examples/project.json out/first --render
+node "$cue" check examples/project.json
+node "$cue" build examples/project.json out/first
 node "$cue" notes out/first/review.html examples/notes.json
-node "$cue" build out/first/review.html out/second --notes examples/notes.json --patch examples/revise.json --portable --render
+node "$cue" build out/first/review.html out/second --notes examples/notes.json --patch examples/revise.json --portable
 node "$cue" notes out/second/review.html
-node "$cue" build out/second/review.html out/extended --patch examples/extend.json --render
+node "$cue" build out/second/review.html out/extended --patch examples/extend.json
 node "$cue" verify out/extended
 ```
 
