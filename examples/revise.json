@@ -1,0 +1,14 @@
+{
+  "replace": {
+    "glyphs": {
+      "4": { "advance": 646, "d": "1 M456 660 L456 300 M279 88 L97 464 L97 480 L549 480", "check": {"parts":1,"holes":0} }
+    },
+    "icons": {
+      "turn": {
+        "label": "Trail turn",
+        "d": "2.4 M3.75 21 L3.75 15 Q3.75 9 9.75 9 L19.9 9\n2.75 M13.5 2.1 L20.8 9 L13.5 15.9",
+        "check": {"parts":1,"holes":0}
+      }
+    }
+  }
+}

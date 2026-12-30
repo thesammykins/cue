@@ -1,0 +1,9 @@
+{
+  "name": "cue-artwork",
+  "private": true,
+  "version": "1.0.0",
+  "type": "commonjs",
+  "license": "GPL-3.0-or-later",
+  "engines": { "node": ">=18.12" },
+  "bin": { "cue": "cli.js", "cue-mcp": "mcp.js" }
+}

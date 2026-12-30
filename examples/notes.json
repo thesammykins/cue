@@ -1,0 +1,29 @@
+{
+  "format": "cue-notes/1",
+  "family": "ALTO",
+  "revision": "697847b5316fa803fce9",
+  "notes": [
+    {
+      "target": "icon:turn",
+      "px": 18,
+      "weight": null,
+      "pin": [
+        47,
+        45
+      ],
+      "text": "Give the arrowhead more room at trail-sign size.",
+      "change": true
+    },
+    {
+      "target": "glyph:U+0034",
+      "px": 27,
+      "weight": 500,
+      "pin": [
+        50,
+        48
+      ],
+      "text": "Open the top of the 4 so the gap stays visible.",
+      "change": true
+    }
+  ]
+}

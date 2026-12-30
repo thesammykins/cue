@@ -1,0 +1,10 @@
+{
+  "add": {
+    "glyphs": {
+      "+": { "advance": 646, "d": "0.9 M101 365 L545 365 M323 143 L323 587" }
+    },
+    "icons": {
+      "climb": { "label": "Ascent", "d": "2 M3 17 L10 10 L13 13 L20.3 5.7 M15 5 L21 5 L21 11 M4 21 L20 21", "check": {"parts":2,"holes":0} }
+    }
+  }
+}
