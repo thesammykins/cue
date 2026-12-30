@@ -76,9 +76,27 @@ const Cue = (() => {
 
   // Offset a Bézier along its local normal, fitting quadratic pieces by midpoint.
   // At tight bends split until both quarter points are within tolerance.
-  function draw(data, weight, icon = false, visit) {
-    const thickness = icon ? 1 : penSize[weight];
+  function draw(data, weight, icon = false, visit, master) {
+    const thickness = icon ? 1 : (master?.pen ?? penSize[weight]);
     requireThat(thickness, 'Choose a defined weight.');
+    const pens = parse(data.d, icon);
+    // A branch leaving a smooth node shares its cross-section. Extending
+    // the normal terminal backwards here would put a corner in the bowl.
+    const nodes = [];
+    for (const { width, path } of pens) {
+      let start;
+      for (const [i, { tag, pts }] of path.entries()) {
+        if (tag === 'M') start = i;
+        if (!width || tag === 'M' || tag === 'Z') continue;
+        const p = pts.at(-1);
+        let next = path[i + 1];
+        if (next?.tag === 'Z' && mag(sub(p, path[start].pts[0])) < 1e-6) next = path[start + 1];
+        if (!next || next.tag === 'M' || next.tag === 'Z') continue;
+        const t = unit(sub(p, pts.at(-2) || path[i - 1].pts.at(-1)));
+        if (mag(sub(t, unit(sub(next.pts[0], p)))) < 1e-6)
+          nodes.push({ p, t, radius: (width * thickness) / 2 });
+      }
+    }
     let outlines = [],
       count = 0,
       caps = [],
@@ -100,7 +118,10 @@ const Cue = (() => {
     function curve(pts, r) {
       const diff = pts.slice(1).map((p, i) => sub(p, pts[i]));
       const tangent = (t) => unit(bezier(diff, t));
-      const at = (t) => add(bezier(pts, t), mul(normal(tangent(t)), r));
+      const at = (t, radius = r) => add(bezier(pts, t), mul(normal(tangent(t)), radius));
+      // The offset is affine in radius. A shared subdivision at both limits
+      // bounds the fit error throughout the axis and keeps point IDs stable.
+      const radii = master && r ? [0, (r / thickness) * master.maxPen] : [r];
       const fit = (a, b, A, B, depth) => {
         if (pts.length === 2) return point(B);
         const mid = (a + b) / 2,
@@ -108,7 +129,16 @@ const Cue = (() => {
           C = sub(mul(V, 2), lerp(A, B, 0.5));
         if (
           depth < 7 &&
-          [0.25, 0.75].some((t) => mag(sub(at(a + (b - a) * t), bezier([A, C, B], t))) > (icon ? 0.012 : 0.6))
+          radii.some((radius) => {
+            const left = radius === r ? A : at(a, radius),
+              right = radius === r ? B : at(b, radius);
+            const control = radius === r ? C : sub(mul(at(mid, radius), 2), lerp(left, right, 0.5));
+            return [0.25, 0.75].some(
+              (t) =>
+                mag(sub(at(a + (b - a) * t, radius), bezier([left, control, right], t))) >
+                (icon ? 0.012 : 0.6),
+            );
+          })
         ) {
           fit(a, mid, A, V, depth + 1);
           fit(mid, b, V, B, depth + 1);
@@ -122,12 +152,12 @@ const Cue = (() => {
         trace: () => fit(0, 1, at(0), at(1), 0),
       };
     }
-    // Rounded join outside the bend; two overlapping shoulders inside it.
+    // Connect the two inside offsets directly. Returning to the centreline
+    // and back leaves a needle when the two offsets round to the same point.
     function join(p, u, v, r) {
       const turn = Math.atan2(u[0] * v[1] - u[1] * v[0], u[0] * v[0] + u[1] * v[1]);
       const project = (a, k = 1) => add(p, mul([Math.cos(a), Math.sin(a)], r * k));
       if (turn < -0.001) {
-        point(p);
         point(add(p, mul(normal(v), r)));
         return;
       }
@@ -139,14 +169,22 @@ const Cue = (() => {
         q(project(a + delta / 2, 1 / Math.cos(delta / 2)), project(a + delta));
     }
     // The cut: a generous leading corner, a short flat, then a tight trailing corner.
-    function cap(p, t, r) {
+    function cap(p, t, r, start) {
       const first = ring.length - 1;
       const at = (x, y) => add(p, mul(add(mul(t, x), mul(normal(t), y)), r));
+      if (
+        nodes.some(
+          (n) => n.radius === r && mag(sub(n.p, p)) < 1e-6 && Math.abs(n.t[0] * t[1] - n.t[1] * t[0]) < 1e-6,
+        )
+      ) {
+        point(at(0, -1));
+        return;
+      }
       q(at(1, 1), at(1, 0.04));
       point(at(1, -0.56));
       q(at(1, -1), at(0.52, -1));
       point(at(0, -1));
-      if (visit) caps.push({ p, t, rim: ring.slice(first) });
+      if (visit) caps.push({ p, t, rim: ring.slice(first), start });
     }
     function stroke(p, parts, closed, r) {
       if (!r) {
@@ -177,12 +215,12 @@ const Cue = (() => {
           s.trace();
           const end = chain[i].at(-1),
             next = sides[(i + 1) % sides.length];
-          if (i === sides.length - 1 && !closed) cap(end, s.b, r);
+          if (i === sides.length - 1 && !closed) cap(end, s.b, r, reverse);
           else join(end, s.b, next.a, r);
         });
       }
     }
-    for (const [line, { width, path }] of parse(data.d, icon).entries()) {
+    for (const [line, { width, path }] of pens.entries()) {
       let origin,
         last,
         parts = [];
@@ -509,7 +547,7 @@ const Cue = (() => {
       .bytes(features)
       .bytes(lookups);
   }
-  function font(project, weight) {
+  function font(project, weight, master) {
     const U = 1000,
       asc = 1010,
       desc = -280,
@@ -533,11 +571,26 @@ const Cue = (() => {
       const scale = missing.advance / 600;
       missing.d = transform(missing.d, ([x, y]) => [x * scale, y], Math.min(1, scale));
     }
-    for (const item of [missing, ...keys.map((k) => project.glyphs[k])]) {
-      const { advance } = item;
-      const contours = draw(item, weight).map((c) =>
+    const entries = [missing, ...keys.map((k) => project.glyphs[k])];
+    const ink = entries.map((item) =>
+      draw(item, weight, false, null, master).map((c) =>
         c.map(([x, y, on]) => [Math.round(x), 720 - Math.round(y), on]),
-      );
+      ),
+    );
+    // Crossing strokes are editable as layers. A static font needs one
+    // silhouette: some rasterizers leave seams along internal crossings.
+    // Variable masters instead need identical point IDs for interpolation.
+    const outlines = master
+      ? ink
+      : JSON.parse(
+          require('node:child_process').execFileSync(
+            process.env.CUE_PYTHON || 'python3',
+            [require.resolve('./merge.py')],
+            { input: JSON.stringify(ink), maxBuffer: 64 * 1024 * 1024 },
+          ),
+        );
+    for (const [index, { advance }] of entries.entries()) {
+      const contours = outlines[index];
       const pts = contours.flat(),
         xs = pts.map((p) => p[0]),
         ys = pts.map((p) => p[1]);
@@ -557,7 +610,7 @@ const Cue = (() => {
       let x = 0,
         y = 0;
       pts.forEach(([a, b, on], i) => {
-        let flag = (i === 0 ? 64 : 0) | (on ? 1 : 0);
+        let flag = (master && i === 0 ? 64 : 0) | (on ? 1 : 0);
         function delta(n, sink, short, same) {
           if (!n) flag |= same;
           else if (Math.abs(n) < 256) {

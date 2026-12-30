@@ -2,14 +2,14 @@
 name: authoring-cue
 description: Draws original fonts and icons, fits kerning, checks pixels and revises artwork from Cue notes. Use for typeface design, SVG icon families, Cue project.json or review.html, and reports of uneven spacing, stray pixels or strokes that merge at small sizes. Skip app styling and installing existing fonts.
 license: GPL-3.0-or-later
-compatibility: Node.js 18.12 or later. Build and verify require the standalone agent-browser executable and Chromium. No account or MCP host required.
+compatibility: Node.js 18.12 or later. Build and verify use agent-browser and Chromium. Font exports also need Python 3 with skia-pathops 0.9.2. No account or MCP host required.
 ---
 
 # Authoring Cue
 
 Agents draw. Reviewers can annotate the rendered artwork or mark it **Needs changes**. Keep the project JSON as the editable master. A generated review HTML file also works as a source, including offline. Never edit a TTF, generated path or review page to fix a drawing.
 
-Resolve [scripts/cli.js](scripts/cli.js) relative to this file. Run it with Node from the target project. All input and output paths are relative to that working directory. Commands print JSON on success and exit nonzero on error. The examples use `cue` for the absolute path to the script. No host integration or package install is needed for the compiler.
+Resolve [scripts/cli.js](scripts/cli.js) relative to this file. Run it with Node from the target project. All input and output paths are relative to that working directory. Commands print JSON on success and exit nonzero on error. The examples use `cue` for the absolute path to the script. For font exports install `skia-pathops==0.9.2` in a virtual environment. Activate it or set `CUE_PYTHON` to its Python executable.
 
 ```sh
 node "$cue" --help
@@ -28,6 +28,8 @@ node "$cue" verify first
 ## Inspect the ink before showing it
 
 Run `check project.json --watch` while drawing, or `check` after each save. Include `--patch FILE` when editing a patch. `--target icon:turn` or `--target glyph:U+0052` narrows diagnostics. Fix each reported join in the master. For `split apex`, replace competing caps with a continuous corner. A clean stroke check alone never clears a drawing for delivery.
+
+Draw a turn with one pen. Close loops with `Z` or run the cut into the middle of the receiving stroke. A cap on the outside tangent makes a bump. For `outline needle`, `grey seam` or `interior mismatch`, compare the original pen, editable path and final export in the `join-*.png` triptych. Repair the earliest layer that differs. A missing or extra opening at display size needs isolation even when the warning also occurs at 12 px.
 
 Run `build` for every candidate. It requires `agent-browser` on PATH and Chromium. Follow the [proofing guide](references/proofing.md) and **open the PNGs**, even for a clean report. A counter can close at 12 px while its 800-weight outline looks right. If the renderer is unavailable, report the missing dependency and hold exports.
 

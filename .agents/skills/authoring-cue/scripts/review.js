@@ -25,6 +25,8 @@ function kit(files) {
       'review.css',
       'feedback.js',
       'verify.js',
+      'alignment.js',
+      'merge.py',
       'calibrate.js',
       'strokes.js',
       'pixels.js',

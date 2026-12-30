@@ -42,7 +42,19 @@ module.exports = function calibrate(check) {
     expect(glyph(rotate('1.2 M109 660 L488 80 L578 80 L484 660', 400, 1)));
     expect(icon(rotate(ring + 'M8.5 12 L21 12', 12, 0.75)), 'cap through stroke');
     expect(icon(rotate(ring + 'M9.6 12 L21 12', 12, 0.75)));
+    const bend = '2 M8 5 Q16 5 16 13 Q16 18 10 19\n2 M';
+    expect(icon(rotate(bend + '15.85 11 L15 21', 12, 0.75)), 'exposed tangent cap');
+    expect(icon(rotate(bend + '15.6 11 L15 21', 12, 0.75)));
+    const stem = '2 M16 3 L16 12 L16 21 M4 18 Q';
+    expect(icon(rotate(stem + '14.2 18 15.6 12', 12, 1)), 'uneven curve return');
+    expect(icon(rotate(stem + '16 18 16 12', 12, 1)));
   }
+  const fork = '.86 M440 100 L440 500 L440 900 M100 700 Q';
+  expect(glyph(fork + '380 700 427 500'), 'uneven curve return', weights);
+  expect(glyph(fork + '440 700 440 500'));
+  const shoulder = '.9 M200 120 Q480 120 480 400 Q480 575 270 610\n.87 M';
+  expect(glyph(shoulder + '476 330 L445 680'), 'exposed tangent cap', weights);
+  expect(glyph(shoulder + '464 330 L445 680'));
   expect(icon('2 M2 20 L22 20 M8 20 L12 13 L16 20'), 'cap through stroke');
   expect(icon('2 M2 20 L22 20 M8 19.4 L12 13 L16 19.4'));
   expect(icon('2 M4 5 L20 5.1'), 'nearly axial segment');
@@ -52,6 +64,21 @@ module.exports = function calibrate(check) {
   expect(icon('2 M4 5 L13 5 M13 5.05 L20 5.05'), 'offset alignment');
   expect(icon('2 M4 5 L13 5 M15.1 5 L20 5'), 'hairline gap');
   expect(icon('2 M4 5 L13 5 M15.5 5 L20 5'));
+  // Two almost-tangent curves used to send the offset back through the
+  // centreline. The pair must stay continuous even after integer rounding.
+  expect(glyph('.86 M174 188 C174 316 182 560 188 688 C190 726 222 744 266 734'));
+  expect(
+    glyph('F M100 50 L100 400 L252 400 L190 403 L252 401 L500 740 L500 50 Z'),
+    'outline needle',
+    weights,
+  );
+  expect(
+    glyph(
+      '.8 M112 600 C122 500 184 406 272 400 Q398 396 398 510 Q398 590 298 590 L112 602 C100 668 154 742 252 748',
+    ),
+    'exposed loop end',
+    weights,
+  );
   expect(glyph('1 M200 100 L200 600 M334 100 L334 600'), 'hairline gap', [700]);
   const pair = glyph('1 M100 100 L100 600 M470 100 L470 600');
   pair.glyphs.A.advance = 560;

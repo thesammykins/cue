@@ -1,7 +1,7 @@
 'use strict';
 
 // Runs in Chromium against the embedded files. Measure real ink, not control points.
-module.exports = async function* proof(weights) {
+module.exports = async function* proof(weights, alignment) {
   const project = JSON.parse(document.getElementById('cue-project').textContent);
   const glyphs = [...document.querySelectorAll('.glyph')];
   const icons = [...document.querySelectorAll('.cell .symbol:last-child')];
@@ -21,6 +21,7 @@ module.exports = async function* proof(weights) {
   };
   const warn = (target, reason, info) => measurements.warnings.push({ target, reason, ...info });
   const fail = (target, reason, info) => measurements.errors.push({ target, reason, ...info });
+  const audit = alignment({ canvas, pages, fail });
 
   // Scan alpha once per rendering. Keep row envelopes for fitting and a binary
   // mask for confirming overlap. Empty space between the bars of an E is not ink.
@@ -275,8 +276,6 @@ module.exports = async function* proof(weights) {
         if (len >= 1.25) {
           checked++;
           const drift = Math.min(Math.abs(dx), Math.abs(dy));
-          if (drift > 0.01 && drift <= 0.2 && drift / len < 0.035)
-            warn(target, 'nearly axial edge', { from: [x, y], to: [u, v] });
           for (const sign of [-1, 1]) {
             const nx = (sign * dy) / len,
               ny = (-sign * dx) / len;
@@ -325,6 +324,9 @@ module.exports = async function* proof(weights) {
                 deep = 0;
               }
             }
+            // Ignore internal chords, which have ink on both sides.
+            if (clear > steps * 0.45 && drift > 0.01 && drift <= 0.2 && drift / len < 0.035)
+              warn(target, 'nearly axial edge', { from: [x, y], to: [u, v] });
             if (clear > steps * 0.45 && runs.length)
               warn(target, 'edge overrun', { from: [x, y], to: [u, v], runs });
           }
@@ -377,6 +379,7 @@ module.exports = async function* proof(weights) {
       spec = project.icons[target.slice(5)];
     const d = el.querySelector('path').getAttribute('d');
     const path = new Path2D(d);
+    audit.check(target, null, null, null, path);
     const draw = (px) => {
       const ctx = canvas(px, px);
       ctx.scale(px / 24, px / 24);
@@ -442,6 +445,7 @@ module.exports = async function* proof(weights) {
       const ch = el.textContent,
         target = el.dataset.target,
         spec = project.glyphs[ch];
+      audit.check(target, weight, ch, spec.advance);
       const glyph = (px) => {
         const x = Math.ceil(0.2 * px),
           y = Math.ceil(1.06 * px);
@@ -617,6 +621,7 @@ module.exports = async function* proof(weights) {
   const summary = {
     em,
     grid,
+    alignment: audit.stats,
     glyphSizes: [...sizes, em, em * 4],
     iconSizes: [...iconSizes, 24 * grid],
     rasterEdges,

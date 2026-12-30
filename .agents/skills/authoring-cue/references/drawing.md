@@ -30,6 +30,8 @@ Each line of `d` starts with a pen width or `F` for a filled outline. Separate p
 - Coverage: include a space plus at least one visible glyph. Each key is a single printable BMP character. Use precomposed letters. Cue does not shape joined scripts, position combining marks or encode emoji sequences. Leave unsupported characters to a system fallback. Inspect the target platform's actual fonts.
 - Icons: 24 × 24 units. The pen width is in those units, above 0 and at most 12. Keep all expanded ink inside the box. Use distinct lowercase IDs up to 40 characters, starting with a letter and continuing with letters, digits or hyphens. Give each a short accessible `label`. Draw internal numerals as paths so the mark survives font substitution. Check the 18 px result separately from 32 px.
 
+For a smooth fork, give the through stroke a node at the junction. Its incoming and outgoing handles must point along the same tangent. Start or end the branch at that exact node, with the same width and tangent. Cue then omits the projecting cap, keeping both strokes independently movable. For instance, `2 M16 3 L16 12 L16 21 M4 18 Q16 18 16 12` joins a bend to an upright. On a closed curve, return explicitly to the starting coordinates before `Z`.
+
 ## Set spacing and drawing checks
 
 `kerning` is an optional top-level array. A patch with `kerning` replaces the entire list, so carry forward existing rules. Each rule pairs each character on the left with each on the right. All must be drawn and visible. Use a single pair after a group to override it. Other overlaps are errors. Here `To` tightens by 55 units at 400 and 35 at 800. `Vé` gets its own setting.

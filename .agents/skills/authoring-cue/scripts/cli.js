@@ -54,7 +54,7 @@ function run(action, args) {
   const stage = fs.mkdtempSync(path.join(path.dirname(out), '.cue-stage-'));
   try {
     fs.writeFileSync(path.join(stage, 'review.html'), files['review.html']);
-    const browser = render(stage, project, inspection);
+    const browser = render(stage, project, inspection, files);
     for (const [name, data] of Object.entries(files)) {
       if (name === 'review.html') continue;
       const file = path.join(stage, name);

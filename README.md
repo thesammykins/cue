@@ -12,13 +12,15 @@ Copy [authoring-cue](.agents/skills/authoring-cue) intact into your harness’s 
 
 `check`, `inspect` and `notes` run with Node alone. For `build` and `verify`, put the standalone [agent-browser](https://github.com/vercel-labs/agent-browser) executable on `PATH` and run `agent-browser install` if it needs Chromium. Keep the target platform’s fallback fonts installed. Both commands always render, even when an older client omits `--render`.
 
+For fonts, use a Python 3 virtual environment with `python -m pip install skia-pathops==0.9.2`. Activate it or set `CUE_PYTHON` to that interpreter for the CLI or MCP server. Cue merges overlapping outlines in the static font so rasterizers don’t leave pale lines inside the ink. Icon-only projects don’t need Python.
+
 Use the [drawing format](.agents/skills/authoring-cue/references/drawing.md) for new work. Keep `project.json` with the client’s chosen exports: five static TrueType weights with optional OpenType kerning, CSS, SVG, Android vectors, labels or Kotlin paths. Cue handles individual BMP characters, not complex script shaping or emoji sequences. Leave unsupported text to system fallback. An empty `glyphs` or `icons` object makes a single-purpose project.
 
 ## Check drawings as you work
 
 Run `node .agents/skills/authoring-cue/scripts/cli.js check project.json --watch`. Each save reports the affected drawing, pen and coordinates. Use `--target icon:tent` to work on one drawing. A build checks everything, including the exported ink. It withholds the entire output if a check fails or Chromium cannot run. The [proofing guide](.agents/skills/authoring-cue/references/proofing.md) covers the separate diagnostics and how to record intentional shapes with `--inspection FILE`.
 
-The checker [tests itself](.agents/skills/authoring-cue/scripts/calibrate.js) against faulty and clean joins before checking your drawings. It finds exposed cuts, split peaks, repeated lines, tiny gaps, offsets and pair collisions in drawing coordinates. Chromium then samples each glyph at 42 sizes per weight and each icon at 37 sizes. The measurements catch defects that disappear at ordinary zoom. They cannot guarantee readability on every display.
+The checker [tests itself](.agents/skills/authoring-cue/scripts/calibrate.js) against faulty and clean joins before checking your drawings. It finds exposed cuts, split peaks, retraced outlines, tiny gaps, offsets and pair collisions in drawing coordinates. Chromium samples each glyph at 42 sizes per weight and each icon at 37 sizes. At nine scales it also compares the original strokes, editable SVG and final export. A seam or interior mismatch stops the build and produces an enlarged comparison. The measurements cannot guarantee readability on every display.
 
 For a vector editor, open the SVGs in `editable/icons/` or `editable/glyphs/<weight>/`. Move a named path without separating its outline from its counters. The `svg/` directory keeps compact single-path versions for apps. For code, `"monospace": true` enforces equal advances and disables pair adjustments.
 

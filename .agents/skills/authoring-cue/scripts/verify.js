@@ -8,6 +8,7 @@ const { randomUUID } = require('node:crypto');
 const assert = require('node:assert/strict');
 const Ink = require('./ink.js');
 const proof = require('./pixels.js');
+const { inputs, alignment } = require('./alignment.js');
 const strokes = require('./strokes.js');
 const review = require('./review.js');
 const { readProject, summary } = require('./project.js');
@@ -86,7 +87,7 @@ function verify(dir, kotlin, written) {
       const inspection = fs.existsSync(path.join(dir, 'inspection.json'))
         ? JSON.parse(read('inspection.json'))
         : undefined;
-      render(tmp, project, inspection);
+      render(tmp, project, inspection, expected);
       assert.deepEqual(
         JSON.parse(read('proof/pixels.json')),
         JSON.parse(fs.readFileSync(path.join(tmp, 'proof/pixels.json'))),
@@ -180,7 +181,7 @@ function gate(folder, project, report, inspection) {
 }
 
 // Render only a newly generated review, never HTML received as input.
-function render(dir, project, inspection) {
+function render(dir, project, inspection, files) {
   const url = pathToFileURL(path.resolve(dir, 'review.html')).href;
   // A long-lived MCP server can render again while the previous browser is still closing.
   const session = 'cue-' + randomUUID().slice(0, 12);
@@ -202,7 +203,16 @@ function render(dir, project, inspection) {
       Object.keys(project.glyphs).filter((k) => k.trim()).length * weights.length,
     );
     assert.equal(result.rasterized, icons * 2);
-    run('eval', `window.cueScan = (${proof})(${JSON.stringify(weights)}); true`);
+    const artwork = Object.entries(inputs(project, files));
+    run('eval', 'window.cueArtwork = {}; true');
+    for (let i = 0; i < artwork.length; i += 64) {
+      const data = JSON.stringify(Object.fromEntries(artwork.slice(i, i + 64)));
+      execFileSync('agent-browser', ['--session', session, 'eval', '--stdin'], {
+        input: `Object.assign(window.cueArtwork, ${data}); true`,
+        timeout: 30000,
+      });
+    }
+    run('eval', `window.cueScan = (${proof})(${JSON.stringify(weights)}, ${alignment}); true`);
     let batch;
     do {
       batch = JSON.parse(run('eval', 'window.cueScan.next()'));

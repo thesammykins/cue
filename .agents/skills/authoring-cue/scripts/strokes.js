@@ -118,16 +118,98 @@ function crowns(strokes, report, tolerance) {
 function joins(strokes, report, tolerance) {
   crowns(strokes, report, tolerance);
   for (const pen of strokes) {
-    for (const [end, { p, t, rim }] of pen.caps.entries()) {
+    // Test the actual rounded contour too. A detour into the stroke and
+    // immediately back can turn into a long grey seam in a rasterizer even
+    // when a binary winding mask says the whole area is solid.
+    for (const ring of pen.rings) {
+      for (let i = 0; i < ring.length; i++) {
+        const a = ring.at(i - 1),
+          b = ring[i],
+          c = ring[(i + 1) % ring.length];
+        if (!a[2] || !b[2] || !c[2]) continue;
+        const depth = Math.min(length(sub(a, b)), length(sub(b, c)));
+        if (depth > 8 * tolerance && length(sub(a, c)) < Math.min(3 * tolerance, depth * 0.08))
+          report(pen, 'outline needle', { point: b.slice(0, 2).map(round), depth: round(depth) });
+      }
+    }
+    for (const { start, p, t, rim } of pen.caps) {
       for (const wall of strokes) {
         if (!wall.radius || !wall.segments.length) continue;
         // A loop can end on its own stem. Skip the approach and its adjacent
         // bend, otherwise the end always finds itself at distance zero.
         const segments =
-          wall !== pen ? wall.segments : spans({ parts: end ? pen.parts.slice(2) : pen.parts.slice(0, -2) });
+          wall !== pen
+            ? wall.segments
+            : spans({ parts: start ? pen.parts.slice(2) : pen.parts.slice(0, -2) });
         if (!segments.length) continue;
-        const { side, normal, over } = nearest(p, segments);
+        const { side, normal, over, d } = nearest(p, segments);
         const across = dot(t, normal);
+        // A curve returning obliquely into a wall of similar weight can
+        // leave just one shoulder of the cut visible. The resulting kink
+        // needn't reverse direction, change topology or stick out of bounds.
+        if (
+          (start ? pen.parts[0] : pen.parts.at(-1)).length > 2 &&
+          Math.abs(across) < Math.sin(Math.PI / 8) &&
+          Math.abs(pen.radius - wall.radius) < 0.15 * wall.radius &&
+          over <= tolerance &&
+          d < (0.7 * wall.radius) ** 2
+        ) {
+          const edges = [rim[0], rim.at(-1)].map((q) => Math.sqrt(nearest(q, segments).d) - wall.radius);
+          if (Math.min(...edges) < -tolerance && Math.max(...edges) > tolerance)
+            report(pen, 'uneven curve return', {
+              against: wall.id,
+              point: p.map(round),
+              shoulder: round(Math.max(...edges)),
+            });
+        }
+        // An open loop returning tangentially to its starting cut (e.g. e)
+        // leaves the side of the cap visible. Close the loop or move the
+        // endpoint onto an interior crossbar instead.
+        if (wall === pen && d < (tolerance * 3) ** 2) {
+          for (const segment of segments) {
+            if (Math.abs(dot(t, segment.unit)) < 0.94 || nearest(p, [segment]).d >= (tolerance * 3) ** 2)
+              continue;
+            // A straight continuation covers the end completely. A curve
+            // turns away from the straight cap and can expose its corner.
+            if (Math.abs(dot(t, segment.unit)) > 0.99999 && d < 1e-8) continue;
+            report(pen, 'exposed loop end', { point: p.map(round) });
+            break;
+          }
+        }
+        // A nearly parallel join can leave a sliver of the end outside a
+        // curved wall. Follow its rim, not just the endpoint normal. The
+        // exposed arc of a bump enters and leaves the receiving wall.
+        if (Math.abs(across) < 0.52 && d < wall.radius ** 2) {
+          let inside = false,
+            bump = 0;
+          for (const q of rimPoints(rim)) {
+            const hit = nearest(q, segments);
+            const depth = Math.sqrt(hit.d) - wall.radius;
+            if (depth <= 0) {
+              if (bump > tolerance) {
+                report(pen, 'exposed tangent cap', {
+                  against: wall.id,
+                  point: p.map(round),
+                  overrun: round(bump),
+                });
+                break;
+              }
+              inside = true;
+            } else if (
+              inside &&
+              hit.over <= tolerance &&
+              !strokes.some(
+                (s) =>
+                  s !== pen &&
+                  s !== wall &&
+                  s.radius &&
+                  s.segments.length &&
+                  nearest(q, s.segments).d < s.radius ** 2,
+              )
+            )
+              bump = Math.max(bump, depth);
+          }
+        }
         if (over > tolerance || Math.abs(across) < 0.52) continue;
         const direction = Math.sign(across);
         const point = p.map(round);
