@@ -464,6 +464,53 @@ function box(rings) {
   return bounds;
 }
 
+// A detached mark can be perfectly drawn and still sit over the wrong column.
+// Group the upper pens by height, including both dots of a diaeresis.
+function upperMark(pens) {
+  const sorted = [...pens].sort((a, b) => a.box[1] - b.box[1]);
+  if (!sorted.length) return;
+  const first = sorted[0];
+  let [left, top, right, bottom] = first.box;
+  for (const {
+    box: [x, y, r, b],
+  } of sorted.slice(1)) {
+    if (y > bottom) {
+      if (bottom - top < Math.max(...pens.map((p) => p.box[3])) - y)
+        return { pen: first, x: (left + right) / 2 };
+      return;
+    }
+    left = Math.min(left, x);
+    right = Math.max(right, r);
+    bottom = Math.max(bottom, b);
+  }
+}
+
+function accent(key, glyphs, strokes, report) {
+  const [base, mark, extra] = key.normalize('NFD');
+  if (extra || !/^[A-Za-z]$/.test(base) || !/^[\u0302\u0304\u0306\u0307\u0308\u030a\u030c]$/.test(mark))
+    return;
+  // These use a caron beside the stem rather than a centred wedge above it.
+  if (mark === '\u030c' && 'dLlt'.includes(base)) return;
+  const upper = upperMark(strokes);
+  if (!upper) return;
+  const cell = glyphs[key].advance;
+  let anchor = cell / 2;
+  if (base === 'i' || base === 'j') {
+    if (!glyphs[base]) return;
+    const pens = [];
+    Ink.draw(glyphs[base], 400, false, (p) => pens.push({ box: box(p.rings) }));
+    const dot = upperMark(pens);
+    if (!dot) return;
+    anchor = dot.x;
+  }
+  if (Math.abs(upper.x - anchor) > cell * 0.04)
+    report(upper.pen, 'accent drift', {
+      anchor: round(anchor),
+      center: upper.x,
+      offset: round(upper.x - anchor),
+    });
+}
+
 // Scan rounded TrueType outlines only for pairs whose boxes intersect. Use
 // winding, not a bounding rectangle: a tucked pair can have overlapping boxes.
 function scan(rings) {
@@ -594,6 +641,7 @@ function check(project, target, files) {
           issues.push({ target: name, stroke: pen.id, line: pen.line + 1, weight, reason, ...context });
         // TrueType bearings include off-curve points, even when every painted pixel fits.
         if (!icon && project.monospace) {
+          if (weight === 400) accent(key, project.glyphs, strokes, report);
           for (const pen of strokes) {
             const [left, , right] = pen.box;
             if (left < 0 || right > item.advance)

@@ -16,6 +16,8 @@ For fonts, use a Python 3 virtual environment with `python -m pip install skia-p
 
 Use the [drawing format](.agents/skills/authoring-cue/references/drawing.md) for new work. Keep `project.json` with the client’s chosen exports: five static TrueType weights with optional OpenType kerning, CSS, SVG, Android vectors, labels or Kotlin paths. Cue handles individual BMP characters, not complex script shaping or emoji sequences. Leave unsupported text to system fallback. An empty `glyphs` or `icons` object makes a single-purpose project.
 
+When sharing a font, [identify the publisher](.agents/skills/authoring-cue/references/drawing.md#identify-the-publisher) in the master. Cue writes the version, credits, description, source and licence into the font and checks them after export. Describe who drew the outlines and how people contributed. Credit any third-party symbols separately.
+
 ## Check drawings as you work
 
 Run `node .agents/skills/authoring-cue/scripts/cli.js check project.json --watch`. Each save reports the affected drawing, pen and coordinates. Use `--target icon:tent` to work on one drawing. A build checks everything, including the exported ink. It withholds the entire output if a check fails or Chromium cannot run. The [proofing guide](.agents/skills/authoring-cue/references/proofing.md) covers the separate diagnostics and how to record intentional shapes with `--inspection FILE`.
@@ -24,7 +26,7 @@ The checker [tests itself](.agents/skills/authoring-cue/scripts/calibrate.js) ag
 
 For a vector editor, open the SVGs in `editable/icons/` or `editable/glyphs/<weight>/`. Move a named path without separating its outline from its counters. The `svg/` directory keeps compact single-path versions for apps. For code, `"monospace": true` enforces equal advances and disables pair adjustments.
 
-For a [variable coding font](.agents/skills/authoring-cue/references/mono.md), start with a verified monospace project. The optional Python builder checks the saved font with OpenType Sanitizer, measures column widths with HarfBuzz and compares FreeType rasters at combinations of weight, width and slant. An opening that closes only in the narrowest oblique can stop the export.
+For a [variable coding font](.agents/skills/authoring-cue/references/mono.md), start with a verified monospace project. The live checker catches misplaced accents. The optional Python builder checks the saved font with OpenType Sanitizer, measures column widths with HarfBuzz and compares FreeType rasters across weights, widths and slants. It reports the closest coding pairs and blocks export if, for example, a bold zero looks too much like a capital O at 18 px.
 
 ## Optional MCP connection
 

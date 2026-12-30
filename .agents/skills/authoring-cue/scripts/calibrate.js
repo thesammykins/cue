@@ -122,4 +122,17 @@ module.exports = function calibrate(check) {
   expect(tick, 'outside mono cell', [800]);
   tick.glyphs.A.d = '.932 M100 413 L242 581 L503 211';
   expect(tick);
+
+  const marks = {
+    monospace: true,
+    icons: {},
+    glyphs: {
+      j: { advance: 600, d: '1 M390 230 L390 650\n1 M390 -10' },
+      ĵ: { advance: 600, d: '1 M390 230 L390 650\n.8 M180 32 L300 -70 L420 32' },
+      ë: { advance: 600, d: '1 M120 230 L470 230\n1 M180 -10 M420 -10' },
+    },
+  };
+  expect(marks, 'accent drift', [400]);
+  marks.glyphs.ĵ.d = '1 M390 230 L390 650\n.8 M270 32 L390 -70 L510 32';
+  expect(marks);
 };

@@ -465,7 +465,11 @@ def fit_dotted_ring(font, key):
 
     def edges(start, stop):
         ix = range(start, stop)
-        return min(ix, key=lambda i: points[i][0]), max(ix, key=lambda i: points[i][0])
+        # Break ties at the top on both sides. Measuring opposite corners
+        # mistakes the slant of a narrow dot for extra stroke width.
+        return min(ix, key=lambda i: (points[i][0], -points[i][1])), max(
+            ix, key=lambda i: (points[i][0], points[i][1])
+        )
 
     pitch = coord(len(points) + 1)
     inside, outside, dot = (edges(0, n), edges(n, 2 * n), edges(2 * n, len(points)))
@@ -531,7 +535,7 @@ def assemble(sources, customize=None):
 
 
 def publish(build, dest, customize=None):
-    from quality import validate
+    from quality import check_publication, validate
 
     dest = Path(dest)
     if dest.exists() or dest.suffix.lower() != ".ttf":
@@ -541,6 +545,7 @@ def publish(build, dest, customize=None):
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
         file = Path(tmp) / dest.name
         font.save(file)
+        check_publication(TTFont(file), project)
         report = validate(file, project["glyphs"], ids, operators)
         dest.hardlink_to(file)
     return report

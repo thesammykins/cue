@@ -20,6 +20,28 @@ Start with a UTF-8 JSON file. This one draws a single letter and a direction sig
 
 `family` starts with a Latin letter and uses up to 44 ASCII letters, digits and single spaces. `vendor` has four uppercase ASCII letters or digits. Use `NONE` without a vendor ID. Use real text for `sample` (one line, up to 120 characters). It may include characters that need system fallback. Each group accepts up to 2,000 drawings. The project order determines which six icons lead the sheet.
 
+## Identify the publisher
+
+Add `publication` to the master when distributing a font. Leave the top-level `version` at 1. It identifies the drawing format. Increment `publication.version` when the font changes, keeping three decimal places. Include all seven fields and use the project’s actual credits, licence and public HTTPS links. For example, for a wholly generated design with human review:
+
+```json
+{
+  "publication": {
+    "version": "1.001",
+    "publisher": "Example Type",
+    "designer": "AI agents using Cue",
+    "description": "AI agents generated all the lettering. People directed and reviewed the work. No human drew or manually adjusted the outlines.",
+    "url": "https://example.org/trail",
+    "license": "SIL Open Font License, Version 1.1",
+    "licenseUrl": "https://openfontlicense.org/"
+  }
+}
+```
+
+Credit imported symbols separately. If someone edited the outlines, describe their contribution. Cue writes the revision to `head` and OpenType name IDs 3 and 5, and the credits, links and licence to IDs 8–11, 13 and 14. `verify` reads these back. The variable builder also checks the saved file after customisation. For additional formats, call `check_publication(font, project)` from `quality.py` on each reopened FontTools font.
+
+Metadata can be removed. Publish SHA-256 digests of the final files alongside the source so readers can compare a download with a trusted copy. Keep identifying marks out of the outlines and character map. Omitting `publication` preserves the original 1.000 output without assigning authorship.
+
 ## Draw a centreline or a fill
 
 Each line of `d` starts with a pen width or `F` for a filled outline. Separate pens with `\n` in JSON. All points are absolute, x right and y down. Use `M x y` to start, `L x y` for a line, `Q cx cy x y` for a quadratic and `C ax ay bx by x y` for a cubic. Repeat the command for each segment. A lone stroked `M` makes a dot. `Z` closes a contour. Close every fill, for example `F M4 3 L21 12 L4 21 Z`. Reverse inner contours for holes. Cue expands strokes, rounds bends and cuts the ends before export.

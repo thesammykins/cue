@@ -22,6 +22,26 @@ function checkFont(bytes, project, weight) {
   assert.equal(sum, 0xb1b0afba);
   const t = {};
   for (let i = 0; i < u(4); i++) t[bytes.toString('ascii', 12 + i * 16, 16 + i * 16)] = long(20 + i * 16);
+  const names = new Map();
+  for (let i = 0; i < u(t.name + 2); i++) {
+    const row = t.name + 6 + 12 * i;
+    const start = t.name + u(t.name + 4) + u(row + 10);
+    names.set(
+      u(row + 6),
+      new TextDecoder('utf-16be', { fatal: true }).decode(bytes.subarray(start, start + u(row + 8))),
+    );
+  }
+  const pub = project.publication;
+  const version = pub?.version ?? '1.000';
+  assert.equal((long(t.head + 4) / 65536).toFixed(3), version);
+  assert.equal(names.get(5), `Version ${version}`);
+  assert.equal(names.get(3), `${version};${project.vendor};${names.get(6)}`);
+  if (pub) {
+    assert.deepEqual(
+      [8, 9, 10, 11, 13, 14].map((id) => names.get(id)),
+      [pub.publisher, pub.designer, pub.description, pub.url, pub.license, pub.licenseUrl],
+    );
+  }
   if (project.monospace) {
     assert.equal(long(t.post + 12), 1);
     assert.equal(u(t.hmtx), project.glyphs[' '].advance);

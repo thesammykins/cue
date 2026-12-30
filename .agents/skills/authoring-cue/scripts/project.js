@@ -55,6 +55,7 @@ function edit(base, patch) {
 function summary(p) {
   return {
     family: p.family,
+    ...(p.publication && { publication: p.publication }),
     revision: revision(p),
     characters: Object.keys(p.glyphs).length,
     weights: Object.keys(p.glyphs).length ? Object.keys(Ink.weights).map(Number) : [],

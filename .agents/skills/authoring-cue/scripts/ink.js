@@ -3,6 +3,14 @@ const Cue = (() => {
   'use strict';
   const weights = { 400: 'Regular', 500: 'Medium', 600: 'SemiBold', 700: 'Bold', 800: 'ExtraBold' };
   const penSize = { 400: 90, 500: 103, 600: 117, 700: 132, 800: 147 };
+  const publicationNames = {
+    publisher: 8,
+    designer: 9,
+    description: 10,
+    url: 11,
+    license: 13,
+    licenseUrl: 14,
+  };
   const requireThat = (ok, why) => {
     if (!ok) throw new Error(why);
   };
@@ -352,6 +360,7 @@ const Cue = (() => {
           'version',
           'family',
           'vendor',
+          'publication',
           'tabular',
           'monospace',
           'sample',
@@ -372,6 +381,35 @@ const Cue = (() => {
       typeof project.vendor === 'string' && /^[A-Z0-9]{4}$/.test(project.vendor),
       'Use a four-character vendor ID, e.g. NONE.',
     );
+    const pub = project.publication;
+    if (pub !== undefined) {
+      requireThat(
+        typeof pub?.version === 'string' &&
+          /^(0|[1-9]\d{0,4})\.\d{3}$/.test(pub.version) &&
+          Number(pub.version) > 0 &&
+          Number(pub.version) < 32768,
+        'Use a positive publication.version below 32768 with three decimal places, e.g. "1.001".',
+      );
+      requireThat(
+        Object.keys(pub).every((k) => k === 'version' || Object.hasOwn(publicationNames, k)),
+        'Unknown publication field. See references/drawing.md.',
+      );
+      for (const key of Object.keys(publicationNames)) {
+        const value = pub[key];
+        requireThat(
+          typeof value === 'string' &&
+            value.trim() &&
+            value.length <= 2048 &&
+            !/[\x00-\x1f\x7f-\x9f\ud800-\udfff\ufffe\uffff]/u.test(value),
+          `Supply publication.${key} as one non-empty line of up to 2048 UTF-16 units.`,
+        );
+        if (key === 'url' || key === 'licenseUrl') {
+          requireThat(/^https:\/\/[^/\s]+\S*$/.test(value), `Use an HTTPS publication.${key}.`);
+          const url = new URL(value);
+          requireThat(!url.username && !url.password, 'Use a public URL without credentials.');
+        }
+      }
+    }
     requireThat(
       project.tabular === undefined || typeof project.tabular === 'boolean',
       'tabular must be a boolean.',
@@ -631,9 +669,10 @@ const Cue = (() => {
     const min = (i) => Math.min(...metrics.map((r) => r[i])),
       max = (i) => Math.max(...metrics.map((r) => r[i]));
     const date = 3881433600;
+    const version = project.publication?.version ?? '1.000';
     t.head = B()
       .u32(65536)
-      .u32(65536)
+      .u32(Math.round(Number(version) * 65536))
       .u32(0)
       .u32(0x5f0f3cf5)
       .words(3, U)
@@ -682,19 +721,21 @@ const Cue = (() => {
     const names = {
       1: linked ? family : `${family} ${style}`,
       2: weight === 700 ? 'Bold' : 'Regular',
-      3: `1.000;${project.vendor};${ps}`,
+      3: `${version};${project.vendor};${ps}`,
       4: family + ' ' + style,
-      5: 'Version 1.000',
+      5: `Version ${version}`,
       6: ps,
       16: family,
       17: style,
     };
+    if (project.publication)
+      for (const [key, id] of Object.entries(publicationNames)) names[id] = project.publication[key];
     const strings = B(),
       size = Object.keys(names).length;
     t.name = B().words(0, size, 6 + 12 * size);
     for (const [id, s] of Object.entries(names)) {
       t.name.words(3, 1, 1033, Number(id), s.length * 2, strings.length);
-      for (const ch of s) strings.u16(ch.charCodeAt(0));
+      for (let i = 0; i < s.length; i++) strings.u16(s.charCodeAt(i));
     }
     t.name.bytes(strings);
     const avg = Math.round(metrics.reduce((v, m) => v + m[4], 0) / count),

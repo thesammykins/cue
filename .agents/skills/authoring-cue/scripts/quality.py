@@ -17,7 +17,7 @@ def inspect_ink(a, check):
     dark = a >= 128
     if not dark.any():
         return "missing ink"
-    parts = ndimage.label(dark, np.ones((3, 3)))[1]
+    components, parts = ndimage.label(dark, np.ones((3, 3)))
     labels, count = ndimage.label(~np.pad(dark, 1))
     # Label 1 is the exterior. At a sharp junction a few antialiased
     # pixels can surround an isolated white speck. Never lose a real eye.
@@ -28,6 +28,12 @@ def inspect_ink(a, check):
         or (areas > 6).sum() > check["holes"]
     ):
         return f"{parts} components, {count - 1} openings; expected {check['parts']}, {check['holes']}"
+    if check.get("retain") and parts > 1:
+        # Match the icon gate: a half-covered pixel can pass the component
+        # count without leaving a legible mark.
+        peak = min(a[components == part].max() for part in range(1, parts + 1))
+        if peak < 153:
+            return f"faint detached mark (peak {peak}/255, need 153)"
     return seam(a)
 
 
@@ -159,7 +165,27 @@ def reading_sizes(face, glyphs, ids, locations):
     }
     encoded = {gid for _, gid in face.get_chars() if gid} | set(ids.values())
     groups = []
-    for chars in ("0O", "1Il|", "5S", "8B", "2Z"):
+    for chars in (
+        "0O",
+        "1Il|",
+        "5S",
+        "8B",
+        "2Z",
+        "6G",
+        "&8",
+        "i!",
+        "qg",
+        "UV",
+        "co",
+        "mn",
+        "@0",
+        ".,",
+        ":;",
+        "`'",
+        "-~",
+        "[](){}",
+        "<>",
+    ):
         group = {}
         for ch in chars:
             gid = face.get_char_index(ord(ch))
@@ -167,13 +193,19 @@ def reading_sizes(face, glyphs, ids, locations):
                 raise ValueError(f"{group[gid]} and {ch} share one coding glyph")
             if gid:
                 group[gid] = ch
-        groups.append(group)
+        if len(group) > 1:
+            groups.append(group)
     compare = {gid for group in groups for gid in group}
-    # Check the complete cmap across a range of fractional and integer
-    # advances. Also sample retained details at every interpolated location.
+    # A pair can lose its distinction between named presets, even when
+    # both drawings still have the expected number of openings.
+    focused = compare | retained.keys()
     checks = features = pairs = 0
+    closest = {}
     for loc in locations:
         face.set_var_design_coords(list(loc))
+        everyday = loc in {(400, 100, 0), (700, 100, 0)}
+        limit = 0.10 if everyday else 0.04
+        kind = "regularBold" if everyday else "other"
         full = loc in {
             (400, 100, 0),
             (700, 100, 0),
@@ -181,7 +213,7 @@ def reading_sizes(face, glyphs, ids, locations):
             (900, 60, -16),
             (762, 71, -13),
         }
-        selected = encoded if full else retained
+        selected = encoded if full else focused
         if not selected:
             continue
         for px in range(12, 49):
@@ -199,30 +231,73 @@ def reading_sizes(face, glyphs, ids, locations):
                     raise ValueError(
                         f"gid {gid}, {loc}, {px}px: ink outside hinted advance"
                     )
-                if gid in retained and pitch >= 5:
-                    problem = inspect_ink(a, retained[gid])
-                    if problem:
-                        raise ValueError(
-                            f"gid {gid}, {loc}, {px}px: retained detail: {problem}"
-                        )
-                    features += 1
-                if full and gid in compare:
+                if gid in compare:
                     y = 2 * px - slot.bitmap_top
                     cell = np.zeros((3 * px, pitch), dtype=np.int16)
                     cell[y : y + a.shape[0], max(0, x) : x + a.shape[1]] = a[
                         :, max(0, -x) : pitch - x
                     ]
                     cells[gid] = cell
-            if full:
-                for group in groups:
-                    for a, b in combinations(group, 2):
-                        diff = np.abs(cells[a] - cells[b]).sum()
-                        if diff < max(128, 0.04 * np.maximum(cells[a], cells[b]).sum()):
+                if gid in retained and pitch >= 5:
+                    samples = {"hinted": a}
+                    if everyday:
+                        samples["light"] = raster(face, gid, ft.FT_LOAD_TARGET_LIGHT)
+                        samples["unhinted"] = raster(face, gid)
+                    for mode, ink in samples.items():
+                        problem = inspect_ink(ink, retained[gid])
+                        if problem:
                             raise ValueError(
-                                f"{group[a]} and {group[b]}, {loc}, {px}px: indistinct coding glyphs"
+                                f"gid {gid}, {loc}, {px}px: {mode} retained detail: {problem}"
                             )
-                        pairs += 1
-    return {"hintedRasters": checks, "retainedDetails": features, "distinctions": pairs}
+                        features += 1
+            for group in groups:
+                for a, b in combinations(group, 2):
+                    diff = np.abs(cells[a] - cells[b]).sum()
+                    union = np.maximum(cells[a], cells[b]).sum()
+                    delta = float(diff / max(1, union))
+                    if diff < 128 or delta < limit:
+                        raise ValueError(
+                            f"{group[a]} and {group[b]}, {loc}, {px}px: indistinct coding glyphs "
+                            f"({delta:.1%}, {diff / 255:.2f} pixels; need {limit:.0%} and 0.5 pixels)"
+                        )
+                    if kind not in closest or delta < closest[kind]["difference"]:
+                        closest[kind] = {
+                            "pair": group[a] + group[b],
+                            "difference": delta,
+                            "axes": loc,
+                            "px": px,
+                        }
+                    pairs += 1
+    return {
+        "hintedRasters": checks,
+        "retainedDetails": features,
+        "distinctions": pairs,
+        "closest": closest,
+    }
+
+
+def check_publication(font, project):
+    """Check the final installable face after customisation or conversion."""
+    pub = project.get("publication")
+    if not pub:
+        return
+    names = font["name"].getDebugName
+    version = pub["version"]
+    if f"{font['head'].fontRevision:.3f}" != version:
+        raise ValueError("Font revision differs from publication.version")
+    expected = {
+        3: f"{version};{project['vendor']};{names(6)}",
+        5: "Version " + version,
+        8: pub["publisher"],
+        9: pub["designer"],
+        10: pub["description"],
+        11: pub["url"],
+        13: pub["license"],
+        14: pub["licenseUrl"],
+    }
+    for index, value in expected.items():
+        if names(index) != value:
+            raise ValueError(f"Publication mismatch in name ID {index}")
 
 
 def validate(path, glyphs, ids, operators=None):
