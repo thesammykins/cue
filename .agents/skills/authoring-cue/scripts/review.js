@@ -44,6 +44,14 @@ function fontCSS(project, files, face) {
     .join('\n');
 }
 
+// A caps-only drawing must not show a single initial followed by a different face.
+function headline({ family, glyphs }) {
+  const name = [family, family.toUpperCase(), family.toLowerCase()].find((s) =>
+    [...s].every((ch) => Object.hasOwn(glyphs, ch)),
+  );
+  return name ? esc(name) : `<span style="font-family:system-ui">${esc(family)}</span>`;
+}
+
 function review(project, files, { notes, base, portable }) {
   const meta = summary(project),
     index = targets(project);
@@ -75,7 +83,7 @@ function review(project, files, { notes, base, portable }) {
           const picture = (p) => {
             if (n.group === 'icons') return Ink.svg(p.icons[n.key]);
             if (n.group === 'glyphs') return esc(n.key);
-            if (n.target === 'family') return label;
+            if (n.target === 'family') return headline(p);
             if (n.target === 'fallback') return fallback;
             return sample;
           };
@@ -115,7 +123,7 @@ Use node authoring-cue/scripts/cli.js notes index.html notes.json with the revie
 <script>if(location.search==='?sheet')document.documentElement.classList.add('sheet')</script>
 </head><body><main>
 <header><div class="meta"><span>Cue</span><span>${stats.join(' · ')}</span></div>
-<h1>${select('family', label, 'name')}</h1>
+<h1>${select('family', headline(project), 'name')}</h1>
 ${
   icons.length
     ? `<div class="lead">${icons

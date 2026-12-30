@@ -375,7 +375,16 @@ module.exports = async function proof(weights) {
       for (const b of right) rules.set(a + b, Array.isArray(adjust) ? adjust : weights.map(() => adjust));
   const text = canvas(1, 1);
   const controls = new Set([...rules.keys()]);
-  const label = (project.sample || '') + ' ' + project.family;
+  const covered = (s) => [...s].every((ch) => Object.hasOwn(project.glyphs, ch));
+  const name = document.querySelector('h1 .name').textContent;
+  const sample =
+    [project.sample, name].find((s) => s && covered(s)) ||
+    glyphs
+      .slice(0, 22)
+      .map((g) => g.textContent)
+      .join('');
+  const title = covered(name) ? name : sample;
+  const label = sample + ' ' + title;
   for (let i = 1; i < label.length; i++) controls.add(label.substring(i - 1, i + 1));
   const requested = new Set([...controls].join(''));
   // Scan every pair in ordinary UI repertoires. For very large alphabets keep the
@@ -523,10 +532,8 @@ module.exports = async function proof(weights) {
         }),
       ),
     ];
-    const controls = ['HH OHO OO', 'nn nono oo', 'AVATAR To Wa', '01:23:45'].filter((s) =>
-      [...s].every((ch) => Object.hasOwn(project.glyphs, ch)),
-    );
-    const samples = [...cases.slice(0, 6), ...controls, project.family].join('  ');
+    const controls = ['HH OHO OO', 'nn nono oo', 'AVATAR To Wa', '01:23:45'].filter(covered);
+    const samples = [...cases.slice(0, 6), ...controls, title].join('  ');
     for (const [i, weight] of weights.entries())
       for (const [j, kern] of ['none', 'normal'].entries()) {
         const x = 20 + 720 * j,
@@ -539,8 +546,8 @@ module.exports = async function proof(weights) {
         ctx.fillText(`${weight}   ·   ${j ? 'Kerning on' : 'Kerning off'}`, x, y);
         for (const [px, dy, str] of [
           [48, 60, samples],
-          [26, 108, project.sample || project.family],
-          [16, 143, [...controls, project.family, ...cases.slice(0, 6)].join('  ')],
+          [26, 108, sample],
+          [16, 143, [...controls, title, ...cases.slice(0, 6)].join('  ')],
         ]) {
           ctx.font = `${weight} ${px}px Artwork`;
           // Show the same whole words in both columns without stretching the type.
