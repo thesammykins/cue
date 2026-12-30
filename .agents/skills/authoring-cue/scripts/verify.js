@@ -24,6 +24,10 @@ function checkFont(bytes, project, weight) {
   if (project.monospace) {
     assert.equal(long(t.post + 12), 1);
     assert.equal(u(t.hmtx), project.glyphs[' '].advance);
+    assert(
+      bytes.readInt16BE(t.head + 36) >= 0 && bytes.readInt16BE(t.head + 40) <= u(t.hmtx),
+      `Font bounds exceed the mono cell at ${weight}`,
+    );
     assert.equal(bytes[t['OS/2'] + 35], 9);
     assert(!t.GPOS);
   }

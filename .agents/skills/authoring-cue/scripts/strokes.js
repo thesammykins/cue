@@ -404,6 +404,14 @@ function check(project, target, files) {
         if (!selected) continue;
         const report = (pen, reason, context) =>
           issues.push({ target: name, stroke: pen.id, line: pen.line + 1, weight, reason, ...context });
+        // TrueType bearings include off-curve points, even when every painted pixel fits.
+        if (!icon && project.monospace) {
+          for (const pen of strokes) {
+            const [left, , right] = pen.box;
+            if (left < 0 || right > item.advance)
+              report(pen, 'outside mono cell', { left, right, advance: item.advance });
+          }
+        }
         lines(strokes, report, icon ? 1 : 1000 / 24, icon || weight === 400);
         joins(strokes, report, icon ? 0.025 : 1.25);
         if (files)

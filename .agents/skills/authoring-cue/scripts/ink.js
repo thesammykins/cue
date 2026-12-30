@@ -529,7 +529,10 @@ const Cue = (() => {
       advance: project.monospace ? project.glyphs[' '].advance : 600,
       d: '.65 M110 90 L490 90 L490 650 L110 650 Z\n.6 M200 475 L400 255',
     };
-    if (project.monospace) missing.d = transform(missing.d, ([x, y]) => [(x * missing.advance) / 600, y]);
+    if (project.monospace) {
+      const scale = missing.advance / 600;
+      missing.d = transform(missing.d, ([x, y]) => [x * scale, y], Math.min(1, scale));
+    }
     for (const item of [missing, ...keys.map((k) => project.glyphs[k])]) {
       const { advance } = item;
       const contours = draw(item, weight).map((c) =>

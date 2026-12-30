@@ -58,4 +58,12 @@ module.exports = function calibrate(check) {
   expect(pair);
   pair.kerning = [{ left: 'A', right: 'A', adjust: -55 }];
   expect(pair, 'pair overlap', [800]);
+
+  const tick = glyph('.932 M95 413 L242 581 L503 211');
+  tick.glyphs.A.advance = 600;
+  expect(tick);
+  tick.monospace = true;
+  expect(tick, 'outside mono cell', [800]);
+  tick.glyphs.A.d = '.932 M100 413 L242 581 L503 211';
+  expect(tick);
 };
