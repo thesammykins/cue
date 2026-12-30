@@ -115,17 +115,33 @@ function crowns(strokes, report, tolerance) {
   }
 }
 
+// Keep the sagitta of each quadratic chord below a quarter of the test
+// tolerance. The opposite edge may have different Bézier break points.
+function flatten(ring, tolerance) {
+  const points = [ring[0]];
+  for (let i = 1; i < ring.length; i++) {
+    const b = ring[i];
+    if (b[2]) points.push(b);
+    else {
+      const a = ring[i - 1],
+        c = ring[++i];
+      const n = Math.max(1, Math.ceil(Math.sqrt(length(sub(sub(c, b), sub(b, a))) / tolerance)));
+      for (let k = 1; k <= n; k++) points.push(Ink.bezier([a, b, c], k / n));
+    }
+  }
+  return points;
+}
+
 // Two opaque layers that end on the same edge are not a continuous fill:
 // coverage of 50% over 50% only gives 75%. Check the finished outlines,
 // including the closing segment, rather than only a pen's centreline.
 function seams(strokes, report, tolerance) {
   const edges = [];
   for (const pen of strokes) {
-    for (const ring of pen.rings) {
+    for (const ring of pen.outlines) {
       for (let i = 0; i < ring.length; i++) {
         const a = ring.at(i - 1),
           b = ring[i];
-        if (!a[2] || !b[2]) continue;
         const delta = sub(b, a),
           size = length(delta);
         if (size < 10 * tolerance) continue;
@@ -146,14 +162,14 @@ function seams(strokes, report, tolerance) {
           const inside = (shape, sign) =>
             inkAt(
               mid.map((v, k) => v + sign * 2 * band * n[k]),
-              shape.rings,
+              shape.outlines,
             );
           // Reject opposing walls only. Same-side layers, a cutout or an
           // intersection covered by a third stroke don't expose a join.
           const side = (shape) => Number(inside(shape, 1)) - Number(inside(shape, -1));
           if (side(pen) * side(other.pen) !== -1 || strokes.some((s) => inside(s, 1) && inside(s, -1)))
             continue;
-          report(pen, 'shared edge seam', { against: other.pen.id, point: mid.map(round) });
+          return report(pen, 'shared edge seam', { against: other.pen.id, point: mid.map(round) });
         }
         edges.push({ a, b, pen });
       }
@@ -161,8 +177,11 @@ function seams(strokes, report, tolerance) {
   }
 }
 
-function joins(strokes, report, tolerance) {
-  if (strokes.length > 1) seams(strokes, report, tolerance);
+function joins(strokes, report, tolerance, regular) {
+  if (strokes.length > 1) {
+    for (const pen of strokes) pen.outlines = pen.rings.map((ring) => flatten(ring, tolerance));
+    seams(strokes, report, tolerance);
+  }
   crowns(strokes, report, tolerance);
   for (const pen of strokes) {
     // Test the actual rounded contour too. A detour into the stroke and
@@ -181,7 +200,24 @@ function joins(strokes, report, tolerance) {
     }
     for (const { start, p, t, rim } of pen.caps) {
       for (const wall of strokes) {
-        if (!wall.radius || !wall.segments.length) continue;
+        if (!wall.segments.length) continue;
+        if (!wall.radius) {
+          // A fill has no centreline. Follow the stem through its actual
+          // winding boundary and check whether the cut comes out again.
+          const behind = p.map((v, i) => v - t[i] * (1.25 * pen.radius + tolerance));
+          const side = [t[1], -t[0]];
+          // A narrow ornament sitting inside the stem is not a wall.
+          if (nearest(p, wall.segments).d > (pen.radius + tolerance) ** 2 ||
+            ![-1, 0, 1].every((k) => inkAt(behind.map((v, i) => v + k * pen.radius * side[i]), wall.outlines)))
+            continue;
+          const rimOutside = rimPoints(rim).filter(
+            (q) => !strokes.some((s) => s !== pen && inkAt(q, s.outlines)),
+          );
+          const overrun = Math.max(0, ...rimOutside.map((q) => Math.sqrt(nearest(q, wall.segments).d)));
+          if (overrun > tolerance)
+            report(pen, 'cap through fill', { against: wall.id, point: p.map(round), overrun: round(overrun) });
+          continue;
+        }
         // A loop can end on its own stem. Skip the approach and its adjacent
         // bend, otherwise the end always finds itself at distance zero.
         const segments =
@@ -268,7 +304,7 @@ function joins(strokes, report, tolerance) {
             report(pen, 'hairline gap', { against: wall.id, point, gap: round(clearance) });
         }
         // A heavy leg can pierce a thin serif before its centre reaches it.
-        if (side * direction > wall.radius || -side * direction > wall.radius + pen.radius * Math.SQRT2)
+        if (side * direction > wall.radius + pen.radius || -side * direction > wall.radius + pen.radius * Math.SQRT2)
           continue;
         let excess = 0;
         for (const q of rimPoints(rim)) {
@@ -290,9 +326,11 @@ function joins(strokes, report, tolerance) {
             continue;
           excess = depth;
         }
-        // Beyond the entire cap the stem itself crosses the wall (e.g. the
-        // stem of a lowercase p rising past its bowl), not just the cut.
-        if (excess > tolerance && excess < pen.radius)
+        // Test short transverse spurs against the original proportions.
+        // A long crossing (e.g. a crossbar) doesn't become a T just
+        // because a heavier pen covers a larger fraction of the stem.
+        const spur = regular && Math.abs(across) > 0.94 && pen.segments.reduce((n, s) => n + s.size, 0) > 4 * pen.radius;
+        if (excess > tolerance && ((side * direction <= wall.radius && excess < pen.radius) || spur))
           report(pen, 'cap through stroke', {
             against: wall.id,
             point,
@@ -563,7 +601,7 @@ function check(project, target, files) {
           }
         }
         lines(strokes, report, icon ? 1 : 1000 / 24, icon || weight === 400);
-        joins(strokes, report, icon ? 0.025 : 1.25);
+        joins(strokes, report, icon ? 0.025 : 1.25, icon || weight === 400);
         if (files) {
           const path = icon ? `icons/${key}` : `glyphs/${weight}/${code(key)}`;
           drawingsByFile.set(`editable/${path}.svg`, editable(strokes, icon, item, layers));

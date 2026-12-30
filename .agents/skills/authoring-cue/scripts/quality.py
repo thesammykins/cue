@@ -3,7 +3,7 @@
 import subprocess
 import tempfile
 from ctypes import string_at
-from itertools import product
+from itertools import combinations, pairwise, product
 from pathlib import Path
 
 import freetype as ft
@@ -39,10 +39,30 @@ def seam(a):
     line = inside & (a[1:-1, 1:-1] < 240) & (a[1:-1, 1:-1] > 0)
     if line.sum() >= 5:
         islands, _ = ndimage.label(line, np.ones((3, 3)))
-        if any(
-            max(r.stop - r.start for r in box) >= 5
-            for box in ndimage.find_objects(islands)
-        ):
+        for y, x in ndimage.find_objects(islands):
+            h, w = y.stop - y.start, x.stop - x.start
+            if max(h, w) < 5:
+                continue
+            # The very tip of an acute notch can fit in one column. Coverage
+            # then falls steadily from solid ink to a widening open space.
+            # A real seam can reach an edge too, but has a flat or uneven run.
+            if min(h, w) == 1:
+                strip = a[y.start : y.stop + 2, x.start : x.stop + 2]
+                if w > h:
+                    strip = strip.T
+                if strip[0, 1] == 0:
+                    strip = strip[::-1]
+                profile = strip[:, 1].astype(int)
+                ramp = np.linspace(profile[1], profile[-2], len(profile) - 2)
+                if (
+                    profile[0] == 255
+                    and profile[-1] == 0
+                    and max(strip[-1, 0], strip[-1, 2]) < 255
+                    and (np.diff(profile) < 0).all()
+                    # Allow one 1/64-pixel step on each edge.
+                    and np.abs(profile[1:-1] - ramp).max() <= 8
+                ):
+                    continue
             return "interior grey seam"
 
 
@@ -130,7 +150,84 @@ def check_operator(font, face, seq, gid, advance):
                 raise ValueError(f"{seq} at {px}px: seam across cell {i}")
 
 
+def reading_sizes(face, glyphs, ids, locations):
+    """Check actual hinted pixels, including unencoded alternate drawings."""
+    retained = {
+        ids[ch]: g["check"]
+        for ch, g in glyphs.items()
+        if g.get("check", {}).get("retain")
+    }
+    encoded = {gid for _, gid in face.get_chars() if gid} | set(ids.values())
+    groups = []
+    for chars in ("0O", "1Il|", "5S", "8B", "2Z"):
+        group = {}
+        for ch in chars:
+            gid = face.get_char_index(ord(ch))
+            if gid in group:
+                raise ValueError(f"{group[gid]} and {ch} share one coding glyph")
+            if gid:
+                group[gid] = ch
+        groups.append(group)
+    compare = {gid for group in groups for gid in group}
+    # Check the complete cmap across a range of fractional and integer
+    # advances. Also sample retained details at every interpolated location.
+    checks = features = pairs = 0
+    for loc in locations:
+        face.set_var_design_coords(list(loc))
+        full = loc in {
+            (400, 100, 0),
+            (700, 100, 0),
+            (100, 60, -16),
+            (900, 60, -16),
+            (762, 71, -13),
+        }
+        selected = encoded if full else retained
+        if not selected:
+            continue
+        for px in range(12, 49):
+            face.set_pixel_sizes(0, px)
+            cells = {}
+            for gid in selected:
+                a = raster(face, gid, ft.FT_LOAD_PEDANTIC)
+                checks += 1
+                slot = face.glyph
+                x = slot.bitmap_left
+                pitch = slot.advance.x // 64
+                if (x < 0 and a[:, :-x].any()) or (
+                    pitch - x < a.shape[1] and a[:, max(0, pitch - x) :].any()
+                ):
+                    raise ValueError(
+                        f"gid {gid}, {loc}, {px}px: ink outside hinted advance"
+                    )
+                if gid in retained and pitch >= 5:
+                    problem = inspect_ink(a, retained[gid])
+                    if problem:
+                        raise ValueError(
+                            f"gid {gid}, {loc}, {px}px: retained detail: {problem}"
+                        )
+                    features += 1
+                if full and gid in compare:
+                    y = 2 * px - slot.bitmap_top
+                    cell = np.zeros((3 * px, pitch), dtype=np.int16)
+                    cell[y : y + a.shape[0], max(0, x) : x + a.shape[1]] = a[
+                        :, max(0, -x) : pitch - x
+                    ]
+                    cells[gid] = cell
+            if full:
+                for group in groups:
+                    for a, b in combinations(group, 2):
+                        diff = np.abs(cells[a] - cells[b]).sum()
+                        if diff < max(128, 0.04 * np.maximum(cells[a], cells[b]).sum()):
+                            raise ValueError(
+                                f"{group[a]} and {group[b]}, {loc}, {px}px: indistinct coding glyphs"
+                            )
+                        pairs += 1
+    return {"hintedRasters": checks, "retainedDetails": features, "distinctions": pairs}
+
+
 def validate(path, glyphs, ids, operators=None):
+    from variable import SLANTS, WEIGHTS, WIDTHS
+
     operators = operators or {}
     path = Path(path)
     with tempfile.TemporaryDirectory() as tmp:
@@ -144,8 +241,29 @@ def validate(path, glyphs, ids, operators=None):
     if axes != [("wght", 100, 400, 900), ("wdth", 60, 100, 100), ("slnt", -16, 0, 0)]:
         raise ValueError(f"Unexpected variation axes: {axes}")
     instances = {tuple(i.coordinates[t] for t, *_ in axes) for i in f["fvar"].instances}
-    if len(instances) != 120 or len(f["fvar"].instances) != 120:
+    if instances != set(product(WEIGHTS, WIDTHS, SLANTS)) or len(
+        f["fvar"].instances
+    ) != len(instances):
         raise ValueError("Missing or duplicate named locations.")
+    names = f["name"].getDebugName
+    family = names(16) or names(1)
+    for attr in ("subfamilyNameID", "postscriptNameID"):
+        labels = [names(getattr(i, attr)) for i in f["fvar"].instances]
+        if not all(labels) or len(set(labels)) != len(labels):
+            raise ValueError("Missing or duplicate preset names")
+        if attr == "subfamilyNameID" and any(
+            len(family) + 1 + len(label) > 31 for label in labels
+        ):
+            raise ValueError("Shorten the family or style for a 31-character menu")
+    cmap = f.getBestCmap()
+    for cp, key in cmap.items():
+        other = chr(cp).swapcase()
+        if len(other) != 1 or other == chr(cp):
+            continue
+        if ord(other) not in cmap:
+            raise ValueError(f"U+{cp:04X}: missing case partner {other}")
+        if key == cmap[ord(other)]:
+            raise ValueError(f"U+{cp:04X}: two cases map to the same glyph")
     if not f["post"].isFixedPitch or "kern" in f or "GPOS" in f:
         raise ValueError("Use one fixed pitch without pair adjustments.")
     if set(ids) != set(glyphs) or len(set(ids.values())) != len(ids):
@@ -156,14 +274,15 @@ def validate(path, glyphs, ids, operators=None):
     shaper = hb.Font(hb.Face(path.read_bytes()))
     if any(not 0 < gid < face.num_glyphs for gid in ids.values()):
         raise ValueError("Glyph ID outside the exported font.")
-    probes = list(product((100, 400, 550, 900), (100, 60), (0, -16))) + [
+    weights = sorted(WEIGHTS)
+    weights += [(a + b) // 2 for a, b in pairwise(weights)]
+    probes = list(product(weights, WIDTHS, (0, -8, -16))) + [
         (225, 83, 0),
         (225, 83, -7),
         (762, 71, 0),
         (762, 71, -13),
     ]
-    grid = instances | set(probes)
-    for w, d, s in sorted(grid):
+    for w, d, s in probes:
         shaper.set_variations({"wght": w, "wdth": d, "slnt": s})
         advance = cell + (round(cell * 0.6) - cell) * (100 - d) / 40
         measured = shaper.get_glyph_h_advance(0)
@@ -177,6 +296,7 @@ def validate(path, glyphs, ids, operators=None):
     marks = [(ch, g) for ch, g in glyphs.items() if g["d"]]
     if not marks:
         raise ValueError("A variable font needs a drawing.")
+    reading = reading_sizes(face, glyphs, ids, probes)
     upright = {}
     grid_checks = 0
     for w, d, s in probes:
@@ -207,8 +327,10 @@ def validate(path, glyphs, ids, operators=None):
                     f"{desc}: slanted ink area is {ink / upright[ch]:.1%} of upright"
                 )
     return {
+        **reading,
         "presets": len(instances),
-        "advances": len(grid) * face.num_glyphs,
+        "locations": len(probes),
+        "advances": len(probes) * face.num_glyphs,
         "rasters": len(probes) * len(marks),
         "operatorPairs": len(probes) * len(operators),
         "gridChecks": grid_checks,

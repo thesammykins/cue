@@ -49,7 +49,7 @@ module.exports = async function* proof(weights, alignment) {
         b = y;
       }
     }
-    return { w, h, ink, left, right, box: [l, t, r + 1, b + 1] };
+    return { w, h, ink, left, right, pixels, box: [l, t, r + 1, b + 1] };
   }
 
   // A stroke entering a ring can dent the opening without changing the hole
@@ -96,7 +96,7 @@ module.exports = async function* proof(weights, alignment) {
 
   // Flood each region once. Ignore sampling dust at high resolution but record
   // tiny islands separately; the exterior white region is never a counter.
-  function topology(m, inspectHole) {
+  function topology(m, inspectHole, inspectMark) {
     const { w, h, ink } = m;
     const seen = ink.slice(),
       queue = new Int32Array(w * h);
@@ -138,8 +138,10 @@ module.exports = async function* proof(weights, alignment) {
         if (color) flecks++;
         continue;
       }
-      if (color) parts++;
-      else if (!edge) {
+      if (color) {
+        parts++;
+        if (inspectMark) inspectMark(queue.subarray(0, end), edge);
+      } else if (!edge) {
         holes++;
         if (inspectHole) inspectHole(queue.subarray(0, end));
       }
@@ -391,7 +393,21 @@ module.exports = async function* proof(weights, alignment) {
     const checked = edges(target, d, big);
     rasterEdges += checked;
     measurements.icons[target] = { ...shape, edges: checked };
-    for (const px of iconSizes) compare(target, shape, topology(draw(px)), null, px, spec.check);
+    for (const px of iconSizes) {
+      const sample = draw(px);
+      // Counting components alone accepts a faint one-pixel remnant of a
+      // detached detail. Look for a dark core, especially on the last row.
+      const weak = [];
+      const small = topology(sample, null, (region, edge) => {
+        let peak = 0;
+        for (const n of region) peak = Math.max(peak, sample.pixels[4 * n + 3]);
+        if (peak < (edge ? 192 : 153))
+          weak.push({ px, peak, edge, point: [region[0] % px, Math.floor(region[0] / px)] });
+      });
+      if (shape.parts > 1 && small.parts === shape.parts)
+        for (const mark of weak) fail(target, 'faint detached mark', mark);
+      compare(target, shape, small, null, px, spec.check);
+    }
   }
   atlas('icons', icons, (ctx, el) => {
     const path = new Path2D(el.querySelector('path').getAttribute('d'));

@@ -14,6 +14,10 @@ Fix stroke errors, collisions, overruns, invalid bounds, broken kerning, lost op
 
 For `shared edge seam`, two shapes share a boundary or almost touch. Even perfectly coincident edges can leave a pale line: two layers at 50% coverage give 75% opacity. Draw a continuous outline or extend the joint into fully opaque ink. For `pair seam`, check the reported pair at the given advance with and without kerning. Give independent letters space. A connected operator needs one drawing across the run.
 
+For `cap through fill` or `cap through stroke`, hide the incoming pen. If the bump vanishes, move its end back inside the receiving wall. Check the full curve, including sections on either side of a control point. A long curve can share an edge with two shorter curves even when none of their handles match.
+
+A `faint detached mark` can survive the component count with only one pale pixel. Find `point` in the reported `px` raster. A separate mark needs a peak alpha of at least 153, or 192 when it touches the frame. Enlarge the mark or move it inwards and check the neighbouring sizes. An inspection cannot clear this failure.
+
 An `outline needle` doubles back inside a rounded contour. Remove the detour, even if the stroke looks solid at half coverage. For `exposed loop end`, trace one continuous curve along the outside edge and end inside the crossbar. Cue resolves intersecting contours per editable pen, then across the whole static glyph. It groups opposite windings where one cuts a hole in another. If the inside of a tight bend still has a streak, isolate the bend. Increase its radius or draw a corner that can take the widest pen.
 
 For `exposed tangent cap`, the end runs alongside another stroke and a short arc of its cut projects through the wall. Hide the named stroke and compare the silhouette. Continue the wall into the stem as a single path, or shorten the incoming stroke so its whole cap stays inside. Recheck lighter and heavier weights: a thin cut can hide a bump that appears in bold.

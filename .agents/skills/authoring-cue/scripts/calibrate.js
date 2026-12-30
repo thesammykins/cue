@@ -48,6 +48,16 @@ module.exports = function calibrate(check) {
     const stem = '2 M16 3 L16 12 L16 21 M4 18 Q';
     expect(icon(rotate(stem + '14.2 18 15.6 12', 12, 1)), 'uneven curve return');
     expect(icon(rotate(stem + '16 18 16 12', 12, 1)));
+    const arch = '2 M4 15 Q12 9 20 15 M12 3 L12 ';
+    expect(icon(rotate(arch + '13.6', 12, 1)), 'cap through stroke');
+    expect(icon(rotate(arch + '11.8', 12, 1)));
+    expect(icon(rotate(arch + '19', 12, 1)));
+    const disk = 'F M12 6 Q18 6 18 12 Q18 18 12 18 Q6 18 6 12 Q6 6 12 6 Z\n2 M12 12 L12 ';
+    expect(icon(rotate(disk + '5', 12, 1)), 'cap through fill');
+    expect(icon(rotate(disk + '7.2', 12, 1)));
+    const split = 'F M2 3 L12 3 Q8 12 12 21 L2 21 Z M12 3 L22 3 L22 21 L12 21 ';
+    expect(icon(rotate(split + 'Q10 16.5 10 12 Q10 7.5 12 3 Z', 12, 0.75)), 'shared edge seam');
+    expect(icon(rotate('F M2 3 L22 3 L22 21 L2 21 Z', 12, 0.75)));
     const tiles = 'F M4 5 L12 5 L12 19 L4 19 Z M';
     expect(icon(rotate(tiles + '12 7 L20 7 L20 15 L12 15 Z', 12, 1)), 'shared edge seam');
     expect(icon(rotate(tiles + '12.01 7 L20 7 L20 15 L12.01 15 Z', 12, 1)), 'shared edge seam');
