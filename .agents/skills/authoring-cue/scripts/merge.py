@@ -1,4 +1,4 @@
-"""Resolve the winding of static outlines without flattening the editable SVG."""
+"""Resolve winding per editable pen or per complete static glyph."""
 
 import json
 import sys
@@ -33,10 +33,10 @@ def merge(rings):
                 ring.append((round(x), round(y), i == len(pts) - 1))
         # Intersections can leave microscopic loops. A contour with no
         # area on the integer grid must not go back into the font.
-        if len(set(p[:2] for p in ring)) >= 3 and contour.area >= 1:
+        if len({p[:2] for p in ring}) >= 3 and contour.area >= 1:
             result.append(ring)
     if rings and not result:
-        raise ValueError("A glyph disappeared during winding resolution.")
+        raise ValueError("An outline disappeared during winding resolution.")
     return result
 
 

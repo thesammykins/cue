@@ -547,6 +547,15 @@ const Cue = (() => {
       .bytes(features)
       .bytes(lookups);
   }
+  function merge(shapes) {
+    return JSON.parse(
+      require('node:child_process').execFileSync(
+        process.env.CUE_PYTHON || 'python3',
+        [require.resolve('./merge.py')],
+        { input: JSON.stringify(shapes), maxBuffer: 64 * 1024 * 1024 },
+      ),
+    );
+  }
   function font(project, weight, master) {
     const U = 1000,
       asc = 1010,
@@ -580,15 +589,7 @@ const Cue = (() => {
     // Crossing strokes are editable as layers. A static font needs one
     // silhouette: some rasterizers leave seams along internal crossings.
     // Variable masters instead need identical point IDs for interpolation.
-    const outlines = master
-      ? ink
-      : JSON.parse(
-          require('node:child_process').execFileSync(
-            process.env.CUE_PYTHON || 'python3',
-            [require.resolve('./merge.py')],
-            { input: JSON.stringify(ink), maxBuffer: 64 * 1024 * 1024 },
-          ),
-        );
+    const outlines = master ? ink : merge(ink);
     for (const [index, { advance }] of entries.entries()) {
       const contours = outlines[index];
       const pts = contours.flat(),
@@ -827,6 +828,7 @@ const Cue = (() => {
     validate,
     validateEntry,
     draw,
+    merge,
     pathData,
     svg,
     android,

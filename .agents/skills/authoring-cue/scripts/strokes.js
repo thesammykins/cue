@@ -115,7 +115,54 @@ function crowns(strokes, report, tolerance) {
   }
 }
 
+// Two opaque layers that end on the same edge are not a continuous fill:
+// coverage of 50% over 50% only gives 75%. Check the finished outlines,
+// including the closing segment, rather than only a pen's centreline.
+function seams(strokes, report, tolerance) {
+  const edges = [];
+  for (const pen of strokes) {
+    for (const ring of pen.rings) {
+      for (let i = 0; i < ring.length; i++) {
+        const a = ring.at(i - 1),
+          b = ring[i];
+        if (!a[2] || !b[2]) continue;
+        const delta = sub(b, a),
+          size = length(delta);
+        if (size < 10 * tolerance) continue;
+        const u = delta.map((v) => v / size),
+          n = [u[1], -u[0]];
+        for (const other of edges) {
+          if (other.pen === pen) continue;
+          const start = sub(other.a, a),
+            end = sub(other.b, a);
+          // A tenth of a design unit at 32 px is still only 0.13 pixels
+          // of overlap. Test long opposing edges out to ~1/200 of the em.
+          const band = Math.max(tolerance, Math.abs(dot(start, n)), Math.abs(dot(end, n)));
+          if (band > 5 * tolerance) continue;
+          const lo = Math.max(0, Math.min(dot(start, u), dot(end, u)));
+          const hi = Math.min(size, Math.max(dot(start, u), dot(end, u)));
+          if (hi - lo < 10 * band) continue;
+          const mid = u.map((v, k) => a[k] + (v * (lo + hi)) / 2);
+          const inside = (shape, sign) =>
+            inkAt(
+              mid.map((v, k) => v + sign * 2 * band * n[k]),
+              shape.rings,
+            );
+          // Reject opposing walls only. Same-side layers, a cutout or an
+          // intersection covered by a third stroke don't expose a join.
+          const side = (shape) => Number(inside(shape, 1)) - Number(inside(shape, -1));
+          if (side(pen) * side(other.pen) !== -1 || strokes.some((s) => inside(s, 1) && inside(s, -1)))
+            continue;
+          report(pen, 'shared edge seam', { against: other.pen.id, point: mid.map(round) });
+        }
+        edges.push({ a, b, pen });
+      }
+    }
+  }
+}
+
 function joins(strokes, report, tolerance) {
+  if (strokes.length > 1) seams(strokes, report, tolerance);
   crowns(strokes, report, tolerance);
   for (const pen of strokes) {
     // Test the actual rounded contour too. A detour into the stroke and
@@ -329,7 +376,7 @@ function lines(strokes, report, unit, checkSource) {
 
 // Keep each pen's two walls together. A reversed fill may cut an opening out
 // of earlier lines. Only opposite windings need a shared compound path.
-function editable(strokes, icon, item) {
+function editable(strokes, icon, item, shapes) {
   const layers = [];
   for (const pen of strokes) {
     const ring = pen.rings[0];
@@ -353,16 +400,18 @@ function editable(strokes, icon, item) {
     layers.push(group);
   }
   const view = icon ? '0 0 24 24' : `-170 -290 ${item.advance + 340} 1290`;
-  return (
+  const paths = layers.map((group) => {
+    const rings = group.flatMap((pen) => pen.rings);
+    const index = icon ? null : shapes.push(rings) - 1;
+    const id = group[0].id,
+      lines = group.map((p) => p.line + 1).join(' ');
+    return (merged) =>
+      `  <path id="stroke-${id}" data-line="${lines}" d="${Ink.pathData(icon ? rings : merged[index])}"/>\n`;
+  });
+  return (merged) =>
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${view}" fill="#000000">\n` +
-    layers
-      .map(
-        (group) =>
-          `  <path id="stroke-${group[0].id}" data-line="${group.map((p) => p.line + 1).join(' ')}" d="${Ink.pathData(group.flatMap((p) => p.rings))}"/>\n`,
-      )
-      .join('') +
-    '</svg>\n'
-  );
+    paths.map((path) => path(merged)).join('') +
+    '</svg>\n';
 }
 
 function box(rings) {
@@ -432,11 +481,28 @@ function spacing(project, weight, drawings, target, issues) {
       const adjust = rules.get(pair)?.[weight / 100 - 4] || 0;
       for (const shift of adjust ? [0, adjust] : [0]) {
         const offset = project.glyphs[a.key].advance + shift;
-        if (a.box[2] <= b.box[0] + offset || a.box[3] <= b.box[1] || a.box[1] >= b.box[3]) continue;
+        if (a.box[2] < b.box[0] + offset - 1 || a.box[3] <= b.box[1] || a.box[1] >= b.box[3]) continue;
         a.rows ??= scan(a.rings);
         b.rows ??= scan(b.rings);
+        let last,
+          touching = 0;
         outer: for (const [y, left] of a.rows) {
           const right = b.rows.get(y);
+          if (right && Math.abs(right[0] + offset - left.at(-1)) <= 1) {
+            touching = last === y - 1 ? touching + 1 : 1;
+            last = y;
+            if (touching >= 12) {
+              issues.push({
+                target: a.name,
+                reason: 'pair seam',
+                pair,
+                weight,
+                adjust: shift,
+                point: [round(left.at(-1)), y + 0.5],
+              });
+              break;
+            }
+          }
           if (!right || left.at(-1) <= right[0] + offset) continue;
           for (let i = 0; i < left.length; i += 2)
             for (let j = 0; j < right.length; j += 2) {
@@ -461,6 +527,8 @@ function spacing(project, weight, drawings, target, issues) {
 function check(project, target, files) {
   const issues = [];
   const glyphs = [];
+  const layers = [],
+    drawingsByFile = new Map();
   let drawings = 0;
   for (const icon of [true, false]) {
     for (const [key, item] of Object.entries(icon ? project.icons : project.glyphs)) {
@@ -496,17 +564,21 @@ function check(project, target, files) {
         }
         lines(strokes, report, icon ? 1 : 1000 / 24, icon || weight === 400);
         joins(strokes, report, icon ? 0.025 : 1.25);
-        if (files)
-          files['editable/' + (icon ? `icons/${key}` : `glyphs/${weight}/${code(key)}`) + '.svg'] = editable(
-            strokes,
-            icon,
-            item,
-          );
+        if (files) {
+          const path = icon ? `icons/${key}` : `glyphs/${weight}/${code(key)}`;
+          drawingsByFile.set(`editable/${path}.svg`, editable(strokes, icon, item, layers));
+        }
       }
     }
   }
   if (!drawings) throw Error('Choose a visible glyph or icon target.');
   for (const w of Object.keys(Ink.weights)) spacing(project, Number(w), glyphs, target, issues);
+  if (files && !issues.length) {
+    // Simplify folds in the inner offset of each pen independently. Joining
+    // every layer together would prevent moving a stroke in an SVG editor.
+    const merged = layers.length ? Ink.merge(layers) : [];
+    for (const [name, svg] of drawingsByFile) files[name] = svg(merged);
+  }
   return { ok: issues.length === 0, drawings, issues };
 }
 

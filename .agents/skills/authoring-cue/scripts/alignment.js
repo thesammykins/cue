@@ -40,55 +40,63 @@ function alignment({ canvas, pages, fail }) {
   const alpha = (ctx) => ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height).data;
   // Allow antialiasing along the boundary. Never discard a faint line inside
   // otherwise solid ink, as a topology check at 50% coverage would do.
-  function difference(a, b, w, h, rim) {
+  function difference(a, b, w, h, rim, checkBoth = true) {
     const step = 4 * w;
+    // A hinted edge can shift by more than one pixel in either direction.
+    // Test the entire patch. An acute notch can avoid all eight rays.
+    function interior(ref, i) {
+      for (let row = -rim; row <= rim; row++)
+        for (let col = -rim; col <= rim; col++)
+          if (ref[i + row * step + col * 4] !== ref[i]) return false;
+      return true;
+    }
     for (let y = rim; y < h - rim; y++) {
       for (let x = rim, i = y * step + 4 * rim + 3; x < w - rim; x++, i += 4) {
         if (Math.abs(a[i] - b[i]) < 16) continue;
+        // A split can be in the editable SVG, even when the renderer has
+        // already fused the font. Look in both directions without a second scan.
+        if (checkBoth && b[i] === 255 && a[i] < 240 && interior(b, i)) {
+          if (b[i] - a[i] > 160) return { x, y, reason: 'interior mismatch' };
+          const issue = seam(b, a, i, x, y);
+          if (issue) return issue;
+        }
         const black = a[i] === 255,
           white = a[i] === 0;
-        if (!black && !white) continue;
-        const radius = rim * 4,
-          line = rim * step;
+        if ((!black && !white) || !interior(a, i)) continue;
+        if (Math.abs(a[i] - b[i]) > 160) return { x, y, reason: 'interior mismatch' };
+        if (black) {
+          const issue = seam(a, b, i, x, y);
+          if (issue) return issue;
+        }
+      }
+    }
+    // Follow an eight-connected streak through a solid region. A shallow
+    // diagonal can change rows every two pixels or bend around a curve.
+    function seam(ref, ink, start, x, y) {
+      const queue = [start],
+        seen = new Set(queue);
+      for (const j of queue) {
         if (
-          a[i - 4] !== a[i] ||
-          a[i + 4] !== a[i] ||
-          a[i - step] !== a[i] ||
-          a[i + step] !== a[i] ||
-          a[i - radius] !== a[i] ||
-          a[i + radius] !== a[i] ||
-          a[i - line] !== a[i] ||
-          a[i + line] !== a[i] ||
-          a[i - line - radius] !== a[i] ||
-          a[i + line - radius] !== a[i] ||
-          a[i - line + radius] !== a[i] ||
-          a[i + line + radius] !== a[i]
+          ref[j] !== 255 ||
+          ink[j] >= 240 ||
+          ref[j - 4] !== 255 ||
+          ref[j + 4] !== 255 ||
+          ref[j - step] !== 255 ||
+          ref[j + step] !== 255
         )
           continue;
-        if (Math.abs(a[i] - b[i]) > 160) return { x, y, reason: 'interior mismatch' };
-        if (!black) continue;
-        for (const stride of [4, step, step + 4, step - 4]) {
-          const dx = stride === step ? 0 : 4,
-            dy = stride === 4 ? 0 : 4;
-          if (x < dx || x + dx >= w || y + dy >= h) continue;
-          let streak = 1;
-          while (streak < 5) {
-            const j = i + stride * streak;
-            // An acute inside corner can continue along a perfectly good
-            // antialiased edge. Check both sides throughout the run.
-            if (
-              a[j] !== 255 ||
-              b[j] >= 240 ||
-              a[j - 4] !== 255 ||
-              a[j + 4] !== 255 ||
-              a[j - step] !== 255 ||
-              a[j + step] !== 255
-            )
-              break;
-            streak++;
+        const row = Math.floor(j / step),
+          col = ((j % step) - 3) / 4;
+        if (!row || !col || row >= h - 1 || col >= w - 1) continue;
+        if (Math.max(Math.abs(x - col), Math.abs(y - row)) >= 4) return { x, y, reason: 'grey seam' };
+        for (const dy of [-step, 0, step])
+          for (const dx of [-4, 0, 4]) {
+            const k = j + dx + dy;
+            if (!seen.has(k) && ink[k] < 240) {
+              seen.add(k);
+              queue.push(k);
+            }
           }
-          if (streak === 5) return { x, y, reason: 'grey seam' };
-        }
       }
     }
   }
@@ -97,8 +105,18 @@ function alignment({ canvas, pages, fail }) {
   const solid = alpha(probe);
   probe.clearRect(10, 11, 1, 1);
   const hole = alpha(probe);
+  const edge = solid.slice();
+  for (let i = 4; i < 28; i++) edge[4 * (3 * 32 + i) + 3] = 207;
+  const notch = solid.slice();
+  notch[4 * (9 * 32 + 11) + 3] = 0;
+  const tip = notch.slice();
+  tip[4 * (11 * 32 + 10) + 3] = 0;
   if (
     difference(solid, solid, 32, 32, 2) ||
+    difference(notch, tip, 32, 32, 2) ||
+    difference(edge, solid, 32, 32, 2) ||
+    difference(solid, edge, 32, 32, 2) ||
+    difference(hole, solid, 32, 32, 2)?.reason !== 'interior mismatch' ||
     difference(solid, hole, 32, 32, 2)?.reason !== 'interior mismatch' ||
     difference(new Uint8Array(solid.length), solid, 32, 32, 2)?.reason !== 'interior mismatch'
   )
@@ -117,6 +135,16 @@ function alignment({ canvas, pages, fail }) {
     if (difference(solid, alpha(probe), 32, 32, 2)?.reason !== 'grey seam') throw Error('Missed grey seam');
     probe.fillStyle = 'black';
   }
+  probe.globalCompositeOperation = 'source-over';
+  probe.clearRect(0, 0, 32, 32);
+  probe.fillRect(2, 2, 14.5, 28);
+  probe.fillRect(16.5, 2, 13.5, 28);
+  const split = alpha(probe);
+  if (difference(split, solid, 32, 32, 2)?.reason !== 'grey seam')
+    throw Error('Missed fractional layer seam');
+  const slope = solid.slice();
+  for (let i = 0; i < 8; i++) slope[4 * (32 * (12 + Math.floor(i / 2)) + 10 + i) + 3] = 207;
+  if (difference(solid, slope, 32, 32, 2)?.reason !== 'grey seam') throw Error('Missed inclined seam');
 
   function check(target, weight, ch, advance, compact) {
     const { svg, pens } = window.cueArtwork[target + '/' + (weight || 0)];
@@ -146,7 +174,9 @@ function alignment({ canvas, pages, fail }) {
         rendered = alpha(output);
       const compare = (a, b, label, rim) => {
         stats.comparisons++;
-        const issue = difference(a, b, w, h, rim);
+        // Only the editable paths and the export are deliverables. The
+        // native pen uses a separate cap pass and is a reference, not ink.
+        const issue = difference(a, b, w, h, rim, a === expected);
         if (!issue) return;
         const file = 'join-' + target.replace(/[^a-z0-9]/gi, '-') + `-${weight || 0}-${px}.png`;
         const zoom = canvas(960, 320);
@@ -187,7 +217,11 @@ function alignment({ canvas, pages, fail }) {
         } else {
           source.lineWidth = 2 * pen.radius;
           source.stroke(path);
+          // Add complementary coverage at the butt cut. Source-over would
+          // itself leave a grey join between the pen and its terminal.
+          source.globalCompositeOperation = 'lighter';
           for (const tip of pen.tips) source.fill(new Path2D(tip));
+          source.globalCompositeOperation = 'source-over';
         }
         if (winding) {
           const layer = alpha(source),

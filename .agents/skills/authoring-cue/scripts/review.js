@@ -16,6 +16,7 @@ function kit(files) {
     'SKILL.md',
     'references/drawing.md',
     'references/proofing.md',
+    'references/mono.md',
     'LICENSE',
     ...[
       'cli.js',
@@ -27,6 +28,9 @@ function kit(files) {
       'verify.js',
       'alignment.js',
       'merge.py',
+      'variable.py',
+      'quality.py',
+      'mono-requirements.txt',
       'calibrate.js',
       'strokes.js',
       'pixels.js',

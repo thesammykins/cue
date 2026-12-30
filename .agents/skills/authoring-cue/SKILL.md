@@ -1,6 +1,6 @@
 ---
 name: authoring-cue
-description: Draws original fonts and icons, fits kerning, checks pixels and revises artwork from Cue notes. Use for typeface design, SVG icon families, Cue project.json or review.html, and reports of uneven spacing, stray pixels or strokes that merge at small sizes. Skip app styling and installing existing fonts.
+description: Draws original fonts and icons, fits kerning, checks pixels and revises artwork from Cue notes. Use for typeface design, variable coding fonts, SVG icon families, Cue project.json or review.html, and reports of uneven spacing, stray pixels or strokes that merge at small sizes. Skip app styling and installing existing fonts.
 license: GPL-3.0-or-later
 compatibility: Node.js 18.12 or later. Build and verify use agent-browser and Chromium. Font exports also need Python 3 with skia-pathops 0.9.2. No account or MCP host required.
 ---
@@ -23,6 +23,7 @@ node "$cue" verify first
 
 - For an existing project, use `inspect` with `--text` from the product. `fallback` lists characters that need a different font after NFC normalization. Check actual labels, numbers and the smallest control size, including numerals inside icons.
 - For a new family, read [the drawing format](references/drawing.md) and write a project with the product's own name, sample and drawings. A font, icons or both can live in one project. Match the intended visual language without tracing existing assets.
+- For a terminal or a variable monospaced face, follow [the mono workflow](references/mono.md) from the first drawing. Use `scripts/variable.py` on a verified export. Check the extremes together: a face can survive each axis on its own and collapse when all three move.
 - For a new glyph or icon, write an `add` patch. To revise existing drawings use `replace` so a mistyped ID can't silently add a second icon. Preserve approved drawings and accessible names outside the request.
 
 ## Inspect the ink before showing it

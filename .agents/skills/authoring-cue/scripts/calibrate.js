@@ -48,6 +48,13 @@ module.exports = function calibrate(check) {
     const stem = '2 M16 3 L16 12 L16 21 M4 18 Q';
     expect(icon(rotate(stem + '14.2 18 15.6 12', 12, 1)), 'uneven curve return');
     expect(icon(rotate(stem + '16 18 16 12', 12, 1)));
+    const tiles = 'F M4 5 L12 5 L12 19 L4 19 Z M';
+    expect(icon(rotate(tiles + '12 7 L20 7 L20 15 L12 15 Z', 12, 1)), 'shared edge seam');
+    expect(icon(rotate(tiles + '12.01 7 L20 7 L20 15 L12.01 15 Z', 12, 1)), 'shared edge seam');
+    expect(icon(rotate(tiles + '11.9 7 L20 7 L20 15 L11.9 15 Z', 12, 1)), 'shared edge seam');
+    expect(icon(rotate(tiles + '11 7 L20 7 L20 15 L11 15 Z', 12, 1)));
+    expect(icon(rotate(tiles + '13 7 L20 7 L20 15 L13 15 Z', 12, 1)));
+    expect(icon(rotate('F M4 5 L12 5 L12 7 L20 7 L20 15 L12 15 L12 19 L4 19 Z', 12, 1)));
   }
   const fork = '.86 M440 100 L440 500 L440 900 M100 700 Q';
   expect(glyph(fork + '380 700 427 500'), 'uneven curve return', weights);
@@ -85,6 +92,18 @@ module.exports = function calibrate(check) {
   expect(pair);
   pair.kerning = [{ left: 'A', right: 'A', adjust: -55 }];
   expect(pair, 'pair overlap', [800]);
+
+  const flat = glyph('F M200 100 L600 100 L600 640 L200 640 Z');
+  flat.glyphs.A.advance = 600;
+  flat.glyphs.B = { advance: 600, d: 'F M0 200 L300 200 L300 500 L0 500 Z' };
+  expect(flat, 'pair seam', weights);
+  flat.glyphs.A.advance += 40;
+  expect(flat);
+  expect(
+    glyph('F M100 0 L400 0 L400 640 L100 640 Z M400 100 L700 100 L700 500 L400 500 Z'),
+    'shared edge seam',
+    weights,
+  );
 
   const tick = glyph('.932 M95 413 L242 581 L503 211');
   tick.glyphs.A.advance = 600;

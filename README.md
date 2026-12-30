@@ -24,6 +24,8 @@ The checker [tests itself](.agents/skills/authoring-cue/scripts/calibrate.js) ag
 
 For a vector editor, open the SVGs in `editable/icons/` or `editable/glyphs/<weight>/`. Move a named path without separating its outline from its counters. The `svg/` directory keeps compact single-path versions for apps. For code, `"monospace": true` enforces equal advances and disables pair adjustments.
 
+For a [variable coding font](.agents/skills/authoring-cue/references/mono.md), start with a verified monospace project. The optional Python builder checks the saved font with OpenType Sanitizer, measures column widths with HarfBuzz and compares FreeType rasters at combinations of weight, width and slant. An opening that closes only in the narrowest oblique can stop the export.
+
 ## Optional MCP connection
 
 Launch `node` with the absolute path to [scripts/mcp.js](.agents/skills/authoring-cue/scripts/mcp.js) as the first argument and the absolute project root as the second. Without a root argument Cue uses the process working directory. The server rejects paths outside that root and writes only new build directories.
