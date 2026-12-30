@@ -119,7 +119,8 @@ module.exports = async function proof(weights) {
       });
   }
 
-  // Find bumps between two flat stretches on the outside of a stem or bar.
+  // A cap can stick out where a straight stem turns into a bowl. Start from
+  // the flat side in either direction and allow a gentle curve on the far side.
   // Work from the TTF raster so this also sees rounding at export time.
   function stems(target, m, weight, px) {
     const top = new Int32Array(m.w).fill(m.h),
@@ -130,41 +131,42 @@ module.exports = async function proof(weights) {
           if (y < top[x]) top[x] = y;
           bottom[x] = y;
         }
-    for (const [edge, values, sign] of [
+    for (const [edge, samples, sign] of [
       ['top', top, -1],
       ['bottom', bottom, 1],
       ['left', m.left, -1],
       ['right', m.right, 1],
     ]) {
       const minRun = Math.ceil(px * 0.037);
-      let flat = 1;
-      for (let i = 1; i < values.length; i++) {
-        const base = values[i - 1];
-        if (base === values[i]) {
-          flat++;
-          continue;
-        }
-        if (flat >= minRun) {
+      const origin =
+        samples === top || samples === bottom ? Math.ceil(px * 0.2) : Math.ceil(1.06 * px) - 0.72 * px;
+      for (const reverse of [false, true]) {
+        const values = reverse ? samples.slice().reverse() : samples;
+        let start = 0;
+        for (let i = 1; i < values.length; i++) {
+          const base = values[i - 1];
+          if (base === values[i]) continue;
+          const flat = i - start;
+          start = i;
+          if (flat < minRun || (values[i] - base) * sign <= 0) continue;
           let j = i,
             depth = 0;
           while (j < values.length && j - i < px * 0.17 && (values[j] - base) * sign > 0) {
             depth = Math.max(depth, (values[j++] - base) * sign);
           }
-          let end = j;
-          while (end < values.length && values[end] === base) end++;
-          if (depth >= 2 && depth < px * 0.04 && end - j >= minRun) {
-            const origin =
-              values === top || values === bottom ? Math.ceil(px * 0.2) : Math.ceil(1.06 * px) - 0.72 * px;
-            warn(target, 'stem overrun', {
-              weight,
-              px,
-              edge,
-              depthPx: depth,
-              span: [i, j].map((v) => round(((v - origin) * 1000) / px)),
-            });
-          }
+          if (depth < 2 || depth >= px * 0.04 || j + minRun > values.length) continue;
+          const far = values.subarray(j, j + minRun);
+          if (far.some((v) => (v - base) * sign > 0 || Math.abs(v - base) > px * 0.006)) continue;
+          if (reverse && far.every((v) => v === base)) continue; // Two flat sides: already counted.
+          const span = reverse ? [values.length - j, values.length - i] : [i, j];
+          warn(target, 'stem overrun', {
+            weight,
+            px,
+            edge,
+            depthPx: depth,
+            span: span.map((v) => round(((v - origin) * 1000) / px)),
+          });
         }
-        flat = 1;
       }
     }
   }
@@ -356,7 +358,8 @@ module.exports = async function proof(weights) {
       };
       const big = glyph(em);
       if (exhaustive || requested.has(ch)) byChar.set(ch, big);
-      stems(target, weight === 800 ? glyph(em * 2) : big, weight, weight === 800 ? em * 2 : em);
+      stems(target, big, weight, em);
+      if (weight === 800) stems(target, glyph(em * 4), weight, em * 4);
       const stats = measure(
         target,
         big,

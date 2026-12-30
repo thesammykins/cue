@@ -21,7 +21,9 @@ The engine probes long straight SVG edges in both normal directions at 48 pixels
 
 Use a disposable project to isolate strokes. For example, for the Camp icon compare `2 M2 20 L22 20` alone with the two slopes, then the entrance. At 48× the base should end before row 1008. Compare alpha above and below that row. A continuous join and recessed endpoints remove the exposed caps. Recheck the full drawing at 16 and 18 px. Encode the intended limit in `check.bounds` before rebuilding so the same overrun fails in future.
 
-For type, the baseline is at 720. Intentional round overshoot is different from a short bump between flat runs. Cue scans at 256 px per em and checks 800-weight stems again at 512 px per em. Compare dots, apertures, counters, bowls and diacritics across weights. A change in `parts` or `holes` can mean a fused stroke or a lost counter. The small raster checks use an alpha threshold of 128, 8-connected ink and 4-connected white. A diagonal single-pixel bridge can change those counts without looking wrong. Inspect the original grayscale pixels and a second renderer before deciding. Record any limitations with the artwork.
+For type, the baseline is at 720. Cue scans at 256 px per em and checks the heaviest weight again at 1,024 px per em. For a `stem overrun`, zoom in on the reported `edge` along `span` in drawing units. Check where a stroke meets a bowl, including the rotated counterpart. A cap can poke through the curve even when the two strokes look aligned at normal size. A smooth curve extending slightly beyond the baseline can be intentional.
+
+Compare dots, apertures, counters, bowls and diacritics across weights. A change in `parts` or `holes` can mean a fused stroke or a lost counter. The small raster checks use an alpha threshold of 128, 8-connected ink and 4-connected white. A diagonal single-pixel bridge can change those counts without looking wrong. Inspect the original grayscale pixels and a second renderer before deciding. Record any limitations with the artwork.
 
 ## References
 
