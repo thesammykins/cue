@@ -48,9 +48,48 @@ module.exports = async function proof(weights) {
     return { w, h, ink, left, right, box: [l, t, r + 1, b + 1] };
   }
 
+  // A stroke entering a ring can dent the opening without changing the hole
+  // count. Trace the perimeter of the white region, ignoring islands inside it.
+  function counter(target, weight, px, { w, h }, region) {
+    for (const edge of ['top', 'bottom', 'left', 'right']) {
+      const vertical = edge === 'left' || edge === 'right';
+      const sign = edge === 'left' || edge === 'top' ? -1 : 1;
+      const side = new Float64Array(vertical ? h : w).fill(-Infinity);
+      for (const n of region) {
+        const x = n % w,
+          y = Math.floor(n / w);
+        const i = vertical ? y : x;
+        side[i] = Math.max(side[i], sign * (vertical ? x : y));
+      }
+      // A convex edge rises to a peak and falls. Scan towards the peak from
+      // both ends to find the deepest local reversal on either slope.
+      const peak = side.indexOf(Math.max(...side));
+      let depthPx = 0,
+        pos = 0;
+      for (const step of [1, -1]) {
+        let high = -Infinity;
+        for (let i = step === 1 ? 0 : side.length - 1; i !== peak; i += step) {
+          high = Math.max(high, side[i]);
+          if (high - side[i] > depthPx) {
+            depthPx = high - side[i];
+            pos = i;
+          }
+        }
+      }
+      // Ignore raster noise and large deliberate changes of shape.
+      if (depthPx >= 3 && depthPx < px * 0.045) {
+        const [x, y] = vertical ? [sign * side[pos], pos] : [pos, sign * side[pos]];
+        const point = weight
+          ? [round(((x - Math.ceil(0.2 * px)) * 1000) / px), round(((y - Math.ceil(1.06 * px)) * 1000) / px + 720)]
+          : [round(x / grid), round(y / grid)];
+        warn(target, 'counter dent', { weight, px, edge, depthPx, point });
+      }
+    }
+  }
+
   // Flood each region once. Ignore sampling dust at high resolution but record
   // tiny islands separately; the exterior white region is never a counter.
-  function topology(m) {
+  function topology(m, inspectHole) {
     const { w, h, ink } = m;
     const seen = ink.slice(),
       queue = new Int32Array(w * h);
@@ -91,13 +130,16 @@ module.exports = async function proof(weights) {
         continue;
       }
       if (color) parts++;
-      else if (!edge) holes++;
+      else if (!edge) {
+        holes++;
+        if (inspectHole) inspectHole(queue.subarray(0, end));
+      }
     }
     return { parts, holes, flecks };
   }
 
   function measure(target, m, check, scale, origin, weight) {
-    const stats = topology(m);
+    const stats = topology(m, (region) => counter(target, weight, weight ? em : m.w, m, region));
     const bounds = m.box.map((n, i) => round((n - origin[i % 2]) / scale));
     if (stats.flecks) warn(target, 'small isolated ink', { weight, count: stats.flecks });
     if (!stats.parts) fail(target, 'blank', { weight });
@@ -359,7 +401,6 @@ module.exports = async function proof(weights) {
       const big = glyph(em);
       if (exhaustive || requested.has(ch)) byChar.set(ch, big);
       stems(target, big, weight, em);
-      if (weight === 800) stems(target, glyph(em * 4), weight, em * 4);
       const stats = measure(
         target,
         big,
@@ -368,6 +409,11 @@ module.exports = async function proof(weights) {
         [Math.ceil(0.2 * em), Math.ceil(1.06 * em) - 0.72 * em],
         weight,
       );
+      if (weight === 800) {
+        const detail = glyph(em * 4);
+        stems(target, detail, weight, em * 4);
+        if (stats.holes) topology(detail, (region) => counter(target, weight, em * 4, detail, region));
+      }
       const record = (measurements.glyphs[target] ??= { ch });
       record[weight] = stats;
       stats.left = stats.bounds[0];
