@@ -1,10 +1,10 @@
 # Proof the exported artwork
 
-Build into a fresh directory with `render: true` or `--render`. Cue loads the exported fonts and paths in Chromium. It writes a specimen, an index in `proof/pixels.json` and PNGs under `proof/`. The index maps each target to its `sheet`. `cue_verify` checks the files against the source; it does not replace a render.
+Build into a fresh directory with `--render`. Cue loads the exported fonts and paths in Chromium. It writes a specimen, an index in `proof/pixels.json` and PNGs under `proof/`. The index maps each target to its `sheet`. `verify` checks the files against the source; it does not replace a render.
 
 ## Start at reading size
 
-Read the actual labels or signs without zoom first. Look for ambiguous characters, a word that breaks into pieces, uneven lines of numbers, or a small icon that becomes a blob. Check text scaling on a constrained line and mixed scripts with the intended fallback font. Identify which characters use fallback with `cue_inspect` and the client's font tools. A missing system font can produce boxes even if the Cue file is valid.
+Read the actual labels or signs without zoom first. Look for ambiguous characters, a word that breaks into pieces, uneven lines of numbers, or a small icon that becomes a blob. Check text scaling on a constrained line and mixed scripts with the intended fallback font. Identify which characters use fallback with `inspect --text` and the client's font tools. A missing system font can produce boxes even if the Cue file is valid.
 
 Open each affected `glyphs-*.png`. Each cell shows 400 on the left and 800 on the right, with samples at 12, 16, 24 and 32 px and nearest-neighbour enlargements of 12 and 16 below. On `icons-*.png`, compare the enlarged shape with 16, 24 and 32 px and an enlarged 18 px raster. Brown IDs have warnings; red IDs have errors. Read `pairs` separately. Inspect the full sheets, then crop the area of concern at integer zoom without smoothing.
 

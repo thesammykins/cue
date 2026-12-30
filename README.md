@@ -1,14 +1,24 @@
 # Cue
 
-Cue lets an agent draw a typeface, an icon family or both from a project’s own artwork. The agent edits JSON. People review the result in one offline HTML file, where they can pin a note to a drawing or mark it **Needs changes**.
+Cue lets agents draw fonts and icons. People can pin a note to a drawing or mark it **Needs changes**. The [agent skill](.agents/skills/authoring-cue/SKILL.md) includes the compiler, command line, review generator, [pixel checks](.agents/skills/authoring-cue/references/proofing.md) and an optional stdio MCP server.
 
-The [agent skill](.agents/skills/authoring-cue/SKILL.md) includes the compiler, command line, stdio MCP server, review generator and [pixel checks](.agents/skills/authoring-cue/reference/proofing.md). The [ALTO trail signs](examples/review.html) show a full review round. Download the raw HTML to open it locally. No editor, server or account is needed to review it.
+In this trail sign example, the reviewer flagged the turn arrow and the 4. Cue shows each change at the size they saw and in close-up. The [drawings](examples/project.json), [two notes](examples/notes.json) and [edits](examples/revise.json) reproduce this review.
+
+![ALTO trail signs before and after the agent widened the arrowhead and opened the 4](examples/review.png)
 
 ## Use Cue in another project
 
-Copy the whole `.agents/skills/authoring-cue` directory into the destination’s `.agents/skills/`. In Amp, load `authoring-cue` from that project. The skill starts the four local tools below. It needs Node.js 18.12 or later and no npm packages. For rendered evidence, put `agent-browser` on `PATH` and install its Chromium with `agent-browser install` if missing. Keep the target platform’s fallback fonts installed.
+Copy [authoring-cue](.agents/skills/authoring-cue) intact into your harness’s skill directory. Any host that reads [Agent Skills](https://agentskills.io/specification) and can run Node.js 18.12 or later can use the scripts. The compiler, review generator, notes reader and verifier need no packages, account or MCP connection. You can also run [cli.js](.agents/skills/authoring-cue/scripts/cli.js) directly from another project. It resolves data paths from the working directory.
 
-Other MCP hosts can launch `node` with the absolute path to [scripts/mcp.js](.agents/skills/authoring-cue/scripts/mcp.js) as the first argument and the absolute project root as the second. Without a root argument Cue uses the process working directory. Use workspace paths, including for inputs. The server rejects paths outside that root and writes only new build directories.
+For `--render`, put the standalone [agent-browser](https://github.com/vercel-labs/agent-browser) executable on `PATH` and run `agent-browser install` if it needs Chromium. Keep the target platform’s fallback fonts installed. Without that executable, omit `--render` to generate all exports except the PNG and pixel proofs.
+
+Use the [drawing format](.agents/skills/authoring-cue/references/drawing.md) for new work. Keep `project.json` with the client’s chosen exports: five static TrueType weights with optional OpenType kerning, CSS, SVG, Android vectors, labels or Kotlin paths. Cue handles individual BMP characters, not complex script shaping or emoji sequences. Leave unsupported text to system fallback. An empty `glyphs` or `icons` object makes a single-purpose project.
+
+## Optional MCP connection
+
+Launch `node` with the absolute path to [scripts/mcp.js](.agents/skills/authoring-cue/scripts/mcp.js) as the first argument and the absolute project root as the second. Without a root argument Cue uses the process working directory. The server rejects paths outside that root and writes only new build directories.
+
+In Amp, install the skill in `.agents/skills/` and optionally copy [the Amp server configuration](integrations/amp/mcp.json) next to `SKILL.md`. Other hosts only need their own stdio configuration.
 
 | Tool | Input and result |
 | --- | --- |
@@ -16,8 +26,6 @@ Other MCP hosts can launch `node` with the absolute path to [scripts/mcp.js](.ag
 | `cue_notes` | Match a saved `notes` file or a `feedback` message to its reviewed `source`. A comparison alone returns historical notes. |
 | `cue_build` | Build `source` into a new `out`. Optional `patch` changes drawings or kerning. Optional notes add comparisons. Set `render: true` for pixel checks and `portable: true` for the embedded toolkit. |
 | `cue_verify` | Check `out` against its editable master, including the font tables and the art shown to the reviewer. Supply the same `kotlin` package used for the build. |
-
-Use the [drawing format](.agents/skills/authoring-cue/reference/drawing.md) for new work. Keep `project.json` with the client’s chosen exports: five static TrueType weights with optional OpenType kerning, CSS, SVG, Android vectors, labels or Kotlin paths. Use the PNG as a reference. Cue handles individual BMP characters, not complex script shaping or emoji sequences. Leave unsupported text to system fallback. An empty `glyphs` or `icons` object makes a single-purpose project.
 
 ## Reproduce the example
 
@@ -33,11 +41,13 @@ node "$cue" build out/second/review.html out/extended --patch examples/extend.js
 node "$cue" verify out/extended
 ```
 
-The second review shows the turn arrow at 18 px and the 4 at 27 px, each beside its earlier drawing. The extension has 20 characters including space and seven icons. Inspect `out/extended/proof/` and `specimen.png`. Try the original notes on the extension: Cue rejects them because they describe a different revision.
+The second review shows the turn arrow at 18 px and the 4 at 27 px. The [extension](examples/extend.json) adds two drawings for a total of 20 characters including space and seven icons. Inspect `out/extended/proof/` and `out/extended/specimen.png`. Try the original notes on the extension: Cue rejects them because they describe a different revision.
 
 ## Hand a review to the next agent
 
-Send `review.html` as one file or publish it as a pages artifact. A click pins a position, a keyboard selection identifies the whole drawing. The reviewer can revisit **Notes**, submit a draft to the thread or save JSON. The page stores a local draft when storage is available. Cue reads only submitted or saved notes, never someone’s unsent draft.
+For GitHub, embed a PNG in Markdown. Use `specimen.png` for the artwork alone or capture `#changes` in a review with shareable notes, as above. GitHub shows the source of HTML files, so keep generated pages out of the repository.
+
+For annotations, open `out/second/review.html` offline or in an interactive page viewer. A click pins a position. A keyboard selection identifies the whole drawing. Reviewers can revisit **Notes**, save JSON or copy a message. In Amp, publish the file as a pages artifact to send feedback to the thread. Cue reads only the notes the reviewer returns, never an unsent draft.
 
 Give the next agent the exact reviewed file and the feedback. `--portable` embeds a ZIP with the skill, its references, the source and the exports. The first comment in the HTML gives the extraction commands. Read the bundle before running code from an unfamiliar source. The page contains the artwork source even without `--portable`; a comparison also contains the previous source and notes. Share only what the recipients should see.
 

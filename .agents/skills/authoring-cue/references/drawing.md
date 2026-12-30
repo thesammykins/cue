@@ -44,7 +44,7 @@ Each line of `d` starts with a pen width or `F` for a filled outline. Separate p
 
 Adjustments change the first glyph's advance in the OpenType `kern` feature. Use one integer or five in weight order, each from −500 to 500. Advances must stay positive. Leave tabular digits out. Cue accepts up to 12,000 distinct pairs. Use the values above only to understand the format.
 
-On a glyph or icon, `check` accepts any combination of `parts` (connected ink), `holes` (enclosed gaps) and `bounds` (maximum ink box `[left, top, right, bottom]` in drawing coordinates). These assertions run with `render: true` at high resolution, for every weight. For example, the two sides of this tent join the base in one path. Its entrance ends inside the base stroke. Four independent caps ending at y = 20 would leave bumps beyond y = 21.
+On a glyph or icon, `check` accepts any combination of `parts` (connected ink), `holes` (enclosed gaps) and `bounds` (maximum ink box `[left, top, right, bottom]` in drawing coordinates). These assertions run with `--render` at high resolution, for every weight. For example, the two sides of this tent join the base in one path. Its entrance ends inside the base stroke. Four independent caps ending at y = 20 would leave bumps beyond y = 21.
 
 ```json
 {
@@ -56,7 +56,7 @@ On a glyph or icon, `check` accepts any combination of `parts` (connected ink), 
 
 ## Change just the requested drawings
 
-Patch entries are complete replacements. Pass this JSON as `patch` to `cue_build` against the example above. The output's `project.json` contains both edits. Use it for the next round.
+Patch entries are complete replacements. Save this JSON as `edits.json` and use `build project.json revised --patch edits.json` with the Trail project above. The output's `project.json` contains both edits. Use it for the next round.
 
 ```json
 {

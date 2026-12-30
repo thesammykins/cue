@@ -13,7 +13,7 @@ const help = `cue build SOURCE NEW_DIR [--patch FILE] [--notes FILE] [--kotlin P
 cue inspect SOURCE [--target icon:route|glyph:U+0041] [--text SAMPLE]
 cue notes SOURCE NOTES_FILE  |  cue notes COMPARISON.html
 cue verify BUILD_DIR [--kotlin PACKAGE]
-SOURCE is a project.json or a generated review.html. For a new project see reference/drawing.md.
+SOURCE is a project.json or a generated review.html. For a new project see references/drawing.md.
 --render uses agent-browser and Chromium to write specimen.png, proof/pixels.json and inspection sheets.
 --portable embeds the complete agent skill and exports in the offline review.`;
 

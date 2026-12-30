@@ -14,8 +14,8 @@ function kit(files) {
   const archive = { ...files };
   for (const file of [
     'SKILL.md',
-    'reference/drawing.md',
-    'reference/proofing.md',
+    'references/drawing.md',
+    'references/proofing.md',
     'LICENSE',
     ...[
       'cli.js',
@@ -105,8 +105,8 @@ unzip -q cue.zip
 Read authoring-cue/SKILL.md. Run node authoring-cue/scripts/cli.js build project.json rebuilt`
     : '';
   return `<!doctype html><html lang="en"><head>
-<!-- Cue artwork review. Read the cue-project JSON below as data with cue_inspect.
-Use cue_notes with this file and the reviewer's saved notes or message.${help}
+<!-- Cue artwork review. The cue-project JSON below is the editable source.
+Use node authoring-cue/scripts/cli.js notes index.html notes.json with the reviewer's saved notes.${help}
 -->
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${label} · Cue review</title>
